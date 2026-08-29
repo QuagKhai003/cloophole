@@ -23,6 +23,10 @@ up. You come back to progress, not a blinking cursor.
   readout, so no surprises mid-flow. Costs you nothing.
 - 🎯 **You're in control.** It lists every Claude you have open with a checkbox and a
   message box. Tick the ones to continue, leave a note for each, done.
+- 🔧 **It sets itself up.** Claude only reports your reset time from folders you've
+  approved. cloophole takes care of that for you, so there's nothing to configure.
+- 🙈 **It never makes a time up.** If Claude hasn't told it when your limit resets,
+  it says so plainly instead of showing you a confident, wrong countdown.
 - 🐧 **Works with your setup.** Plain terminals, WSL, tmux splits, even the Claude
   desktop app.
 - 🪟 **Just one small window.** No account, no background service, nothing hidden.
@@ -50,6 +54,21 @@ app. (First time: restart Claude once so it can tell cloophole when you're limit
 
 Want it now instead of at reset? Hit **Resume now**. Keep the window open (minimized
 is fine) so it can watch.
+
+## If the countdown looks off
+
+Claude reports your reset time through its status line, and a few things on its side
+can quietly stop that. One command tells you which:
+
+```powershell
+cloophole doctor
+```
+
+It walks the whole chain and ends with the answer that matters — whether your
+countdown is Claude's real time or still waiting on one. You can also click **fetch
+reset time** in the window any time to pull the current one yourself.
+
+Checking costs you nothing. cloophole never spends your quota to ask.
 
 ## Remove it
 
