@@ -89,6 +89,10 @@ def _trust_live_dirs() -> None:
     the real reset time never arrives (B21). Best-effort and silent-on-failure."""
     try:
         from . import trust
+        # Our OWN folder first: it is what lets cloophole ask about quota on a machine
+        # where none of the user's projects are trusted. Empty and ours, so it grants
+        # Claude nothing (ADR-0015).
+        trust.ensure_quota_trusted()
         _, cwds = daemon.detect_sessions(config.load())
         done = trust.trust_dirs([c for c in cwds if c])
         for d in done:
@@ -108,6 +112,7 @@ def cmd_trust(args: list[str]) -> int:
         if not dirs:
             print("no live Claude session to trust; pass a folder: cloophole trust <dir>")
             return 1
+    trust.ensure_quota_trusted()
     for d in dirs:
         state_ = trust.trusted(d)
         if state_ is None:

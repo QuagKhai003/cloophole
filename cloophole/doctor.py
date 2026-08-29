@@ -144,6 +144,22 @@ def checks() -> list[Check]:
                          f"NO - {trust.path_key(here)}; Claude skips our statusLine here",
                          "cloophole trust      (then restart Claude here)"))
 
+    # 4c. Fallback path: with no trusted project folder, quota questions go through
+    # the folder we own -- useless unless that one is trusted.
+    try:
+        from . import trust as _t
+        from .paths import quota_dir
+        qt = _t.trusted(str(quota_dir()))
+    except Exception:
+        qt = None
+    if qt:
+        out.append(Check(True, "own quota folder", "trusted (fallback available)"))
+    elif qt is False:
+        out.append(Check(False, "own quota folder", "not trusted yet",
+                         "cloophole trust"))
+    else:
+        out.append(Check(None, "own quota folder", "unknown"))
+
     # 5. The proof: has Claude ever actually RUN the command?
     info = statusline.read_status()
     age = _age_min((info or {}).get("ts"))

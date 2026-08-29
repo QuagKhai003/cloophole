@@ -5,7 +5,7 @@
           home is %LOCALAPPDATA%\\cloophole (NOT ~/.cloophole) so OneDrive can't sync
           it across machines and two daemons can't write the same file.
 @done     home(), state_file(), config_file(), log_file(), pid_file(),
-          gui_pid_file(); $CLOOPHOLE_HOME override for test isolation.
+          gui_pid_file(), quota_dir(); $CLOOPHOLE_HOME override for test isolation.
 @todo     —
 @limits   PURE-ish: only path resolution + mkdir of the home dir.
 @affects  Imported by config, state, daemon, ui, claude_hook. Honors $CLOOPHOLE_HOME;
@@ -53,3 +53,15 @@ def pid_file() -> Path:
 
 def gui_pid_file() -> Path:
     return home() / "gui.pid"
+
+
+def quota_dir() -> Path:
+    """An empty folder cloophole OWNS, used as the cwd for quota probes.
+
+    Claude refuses to run in a folder whose trust dialog was never accepted, so on a
+    machine where none of the user's projects are trusted there is nowhere to ask from.
+    We trust THIS folder instead of their project folders: it is ours, it stays empty,
+    and an empty folder defines no hooks — so trusting it grants Claude nothing."""
+    d = home() / "quota"
+    d.mkdir(parents=True, exist_ok=True)
+    return d

@@ -8,7 +8,9 @@
 @todo     —
 @limits   Costs a little quota per call, so the daemon gates cadence to
           poll_interval_min and only runs while WATCHING (BUGS-noted §9.4).
-@affects  Called by daemon.tick when poll_enabled. Reuses reset_parser.
+@affects  Called by daemon.tick when poll_enabled, and by the WAITING recheck as a
+          fallback when the statusLine gave us nothing. Runs in paths.quota_dir(),
+          which trust.ensure_quota_trusted() marks trusted. Reuses reset_parser.
 """
 
 from __future__ import annotations
@@ -22,13 +24,21 @@ from .reset_parser import is_limit_message
 PROBE_PROMPT = "reply with the single word: ok"
 
 
-def probe(cfg: Optional[dict] = None) -> tuple[bool, Optional[str]]:
+def probe(cfg: Optional[dict] = None,
+          cwd: Optional[str] = None) -> tuple[bool, Optional[str]]:
     """Send one tiny probe. Returns (limited, raw_text).
 
     limited=True means the probe output read as a usage-limit message. Any
     error (claude missing, timeout) returns (False, None) — never raises.
+
+    Runs in paths.quota_dir() by default — a folder cloophole owns and trusts. It used
+    to inherit whatever cwd the daemon happened to have, which on a machine with no
+    trusted project folder is a folder Claude refuses to run in at all (B21).
     """
     cfg = cfg or config.load()
+    if cwd is None:
+        from .paths import quota_dir
+        cwd = str(quota_dir())
     cmd = [
         cfg["claude_path"],
         "-p",
@@ -44,6 +54,7 @@ def probe(cfg: Optional[dict] = None) -> tuple[bool, Optional[str]]:
             # A probe must return fast; a short cap so it can never block the watch
             # thread (a hung `claude -p` would otherwise freeze all auto features).
             timeout=cfg.get("probe_timeout_sec", 60),
+            cwd=cwd,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         return False, None
