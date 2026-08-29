@@ -31,6 +31,12 @@ DEFAULTS: dict[str, Any] = {
                                     # auto_fallback_after_min of a LIVE session with no
                                     # heartbeat, and says so in the log + window.
     "auto_fallback_after_min": 30,  # how long to wait for Claude before falling back
+    "poll_max_checks": 6,           # HARD CAP. Nothing in cloophole may check forever
+                                    # (owner rule). After this many checks in a row that
+                                    # find no limit, the poll switches ITSELF off and
+                                    # says so. The counter resets when a limit IS found
+                                    # (that check was free) or when you turn poll on.
+                                    # 0 would mean unbounded and is REJECTED.
     "fire_timeout_sec": 1800,       # cap a single --continue run
     "probe_timeout_sec": 60,        # cap a probe (`claude -p`) so it can NEVER block the
                                     # watch thread for long (a probe should return fast)
