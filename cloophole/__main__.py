@@ -13,6 +13,7 @@
   cloophole status                 show state + countdown
   cloophole doctor                 why is the reset time wrong? (live-usage chain)
   cloophole trust [dir]            let Claude run our statusLine in that folder
+  cloophole use-reset              arm the countdown from Claude's own reset time
   cloophole sessions               list live Claude sessions (by folder)
   cloophole send "<text>"          type text into every live Claude session
   cloophole report "<limit text>"  parse reset time, arm -> WAITING
@@ -45,6 +46,7 @@ USAGE = """cloophole — auto-resume Claude Code after the usage limit resets.
   cloophole status                 show state + countdown
   cloophole doctor                 why is the reset time wrong? (live-usage chain)
   cloophole trust [dir]            let Claude run our statusLine in that folder
+  cloophole use-reset              arm the countdown from Claude's own reset time
   cloophole version                show the build id (verify you have the latest exe)
   cloophole sessions               list live Claude sessions (folder + terminal)
   cloophole send "<text>"          type text into every live Claude session
@@ -99,6 +101,29 @@ def _trust_live_dirs() -> None:
             print(f"trusted {trust.path_key(d)} so Claude will run our statusLine")
     except Exception:
         pass
+
+
+def cmd_use_reset(_args: list[str]) -> int:
+    """Arm the countdown from the reset time Claude has already published — the CLI
+    twin of the window's "Use Claude's reset time" button."""
+    from . import statusline
+    now = datetime.now(timezone.utc)
+    info = statusline.read_status()
+    dt = statusline.next_reset(info, now, config.load().get("limit_window_hours", 5))
+    if not dt:
+        print("Claude has not given us a reset time yet.")
+        print("  its status line is not running - run `cloophole doctor` to see why.")
+        return 1
+    st = state.load()
+    st.reset_at = dt.isoformat()
+    st.reset_source = "claude"
+    st.limit_text = "(from Claude)"
+    st.manual_reset = False
+    st.recheck_at = []
+    st.phase = state.WAITING
+    state.save_runtime(st)
+    print(f"armed from Claude's reset: {dt.astimezone():%Y-%m-%d %I:%M %p}")
+    return 0
 
 
 def cmd_trust(args: list[str]) -> int:
@@ -583,6 +608,7 @@ COMMANDS = {
     "status": cmd_status,
     "doctor": cmd_doctor,
     "trust": cmd_trust,
+    "use-reset": cmd_use_reset,
     "version": cmd_version,
     "sessions": cmd_sessions,
     "send": cmd_send,

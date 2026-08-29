@@ -21,12 +21,14 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
 from . import fire, state
 from .paths import gui_pid_file
+
+NL = chr(10)   # message-box line break
 
 _PHASE_PLAIN = {
     state.WATCHING: "Watching for your usage limit",
@@ -485,6 +487,39 @@ def run() -> None:
         st.recheck_at = []
         state.save_runtime(st)
 
+    def use_claude_reset():
+        """One click: take the reset time Claude has already published and count down
+        to it. No typing, no guessing -- this is the same value the daemon uses, so
+        what the window shows and what fires are the same number."""
+        from . import statusline as _sl
+        info = _sl.read_status() or {}
+        now = datetime.now(timezone.utc)
+        dt = _sl.next_reset(info, now,
+                            _config.load().get("limit_window_hours", 5))
+        if not dt:
+            msg = ("Claude hasn't given us a reset time yet." + NL + NL +
+                   "That means its status line isn't running -- usually an untrusted "
+                   "folder, or Claude needs a restart. Run 'cloophole doctor' to see "
+                   "which." + NL + NL + "Type the time in manually instead?")
+            if messagebox.askyesno("cloophole", msg):
+                set_reset_time()
+            return
+        st = state.load()
+        st.reset_at = dt.isoformat()
+        st.reset_source = "claude"
+        st.limit_text = "(from Claude)"
+        st.manual_reset = False      # it is Claude's value, so let rechecks refine it
+        st.recheck_at = []
+        st.phase = state.WAITING
+        state.save_runtime(st)
+        pct = info.get("used_pct")
+        used = (" 5h usage right now: {:.0f}%.".format(pct)
+                if isinstance(pct, (int, float)) else "")
+        messagebox.showinfo(
+            "cloophole",
+            "Using Claude's reset time: {:%I:%M %p}.".format(dt.astimezone()) + used
+            + NL + NL + "It will resume your ticked sessions then.")
+
     def set_reset_time():
         # Let the user type the reset time they can already see in Claude (e.g. it
         # shows "resets 10pm") so the countdown is live BEFORE they hit the limit.
@@ -515,8 +550,10 @@ def run() -> None:
             "It will resume your ticked sessions then.")
 
     mkbtn(actions, "▶  Resume now", do_resume, accent=True, grid=(0, 0), columnspan=2)
-    mkbtn(actions, "Reset the detected time limit", clear_limit, grid=(1, 0))
-    mkbtn(actions, "Close", lambda: (_cleanup(), root.destroy()), grid=(1, 1))
+    mkbtn(actions, "⟳  Use Claude's reset time", use_claude_reset, grid=(1, 0),
+          columnspan=2)
+    mkbtn(actions, "Reset the detected time limit", clear_limit, grid=(2, 0))
+    mkbtn(actions, "Close", lambda: (_cleanup(), root.destroy()), grid=(2, 1))
 
     # ---------- live refresh ----------
     def refresh():
