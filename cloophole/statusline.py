@@ -7,7 +7,9 @@ zero quota, BEFORE any limit is hit (ADR-0014).
           status.json (the window reads it for a live countdown + % long before a limit)
           and prints a small status line. Public statusLine API — Claude hands us the
           data, we read no transcript/internal files (Golden Rule, like the hook).
-@done     next_reset (PURE: the boundary to count down to, rolled onto the live window);
+@done     record_seen/read_seen (proof the command RAN, even when Claude sends no
+          rate_limits -- without it "no status.json" had two very different causes);
+          next_reset (PURE: the boundary to count down to, rolled onto the live window);
           parse + update_status (MERGE across terminals: keep the freshest account usage
           so an idle/older terminal can't pull the numbers backward) / read / render
           (UNBRANDED — shows in every project's status bar);
@@ -37,6 +39,51 @@ from .paths import home
 
 def status_file():
     return home() / "status.json"
+
+
+def seen_file():
+    """Proof-of-life for the statusLine command itself.
+
+    status.json is only written when Claude's JSON carries rate_limits, so its absence
+    was ambiguous: either Claude never ran us, or it ran us and sent no quota data.
+    This file is written on EVERY invocation, so the two can finally be told apart."""
+    return home() / "statusline_seen.json"
+
+
+def record_seen(blob: Optional[str], ms: Optional[int] = None) -> None:
+    """Note that Claude invoked us, what shape the payload had, and how long we took.
+    Records only the TOP-LEVEL KEY NAMES of the payload -- never any values -- so a
+    missing rate_limits is diagnosable without copying anything out of the session."""
+    rec = {"ts": datetime.now(timezone.utc).isoformat(),
+           "had_blob": bool(blob), "keys": [], "had_rate_limits": False}
+    if ms is not None:
+        rec["ms"] = ms
+    try:
+        data = json.loads(blob) if blob else None
+        if isinstance(data, dict):
+            rec["keys"] = sorted(data.keys())[:40]
+            rl = data.get("rate_limits")
+            rec["had_rate_limits"] = bool(rl)
+            if isinstance(rl, dict):
+                rec["rate_limit_keys"] = sorted(rl.keys())[:10]
+    except (json.JSONDecodeError, ValueError, TypeError):
+        pass
+    try:
+        p = seen_file()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(rec), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def read_seen() -> Optional[dict]:
+    p = seen_file()
+    if not p.exists():
+        return None
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
 
 
 def parse(blob: Optional[str]) -> Optional[dict]:

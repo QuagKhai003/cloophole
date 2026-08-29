@@ -191,18 +191,44 @@ def checks() -> list[Check]:
     else:
         out.append(Check(None, "own quota folder", "unknown"))
 
-    # 5. The proof: has Claude ever actually RUN the command?
+    # 5. Did Claude ever RUN the command? Answered by the heartbeat, not by
+    # status.json -- we write no status.json when Claude sends no rate_limits, so the
+    # absence of that file used to conflate "never ran" with "ran, no quota data".
     info = statusline.read_status()
     age = _age_min((info or {}).get("ts"))
-    if not info:
-        out.append(Check(False, "Claude ran our statusLine", "never - no status.json",
-                         "see VERDICT below"))
-    elif age is not None and age > STALE_MIN:
-        out.append(Check(False, "Claude ran our statusLine",
-                         f"last sample {age:.0f} min ago (stale)",
+    live_reset = bool(info and info.get("window_reset_at")) and         (age is None or age <= STALE_MIN)
+    seen = statusline.read_seen()
+    seen_age = _age_min((seen or {}).get("ts"))
+    if not seen:
+        out.append(Check(False, "Claude ran our statusLine", "never",
                          "see VERDICT below"))
     else:
-        out.append(Check(True, "Claude ran our statusLine",
+        detail = f"yes, {seen_age:.0f} min ago" if seen_age is not None else "yes"
+        if seen.get("ms") is not None:
+            detail += f" ({seen['ms']} ms)"
+        out.append(Check(True, "Claude ran our statusLine", detail))
+        # ... and did that payload actually carry the quota numbers?
+        if seen.get("had_rate_limits"):
+            out.append(Check(True, "Claude sent quota data", "rate_limits present"))
+        elif live_reset:
+            # One payload without rate_limits is ordinary (the first turn, say). With a
+            # live reset on file the chain is fine, so this is a note, not a fault.
+            out.append(Check(None, "Claude sent quota data",
+                             "not in the last payload, but we hold a live reset"))
+        else:
+            out.append(Check(False, "Claude sent quota data",
+                             "NO rate_limits in the payload; keys were: "
+                             + ", ".join(seen.get("keys") or ["(none)"]),
+                             "see VERDICT below"))
+
+    # 5b. Did a sample ever reach status.json?
+    if not info:
+        out.append(Check(False, "reset ever recorded", "no status.json"))
+    elif age is not None and age > STALE_MIN:
+        out.append(Check(False, "reset ever recorded",
+                         f"last sample {age:.0f} min ago (stale)"))
+    else:
+        out.append(Check(True, "reset ever recorded",
                          f"last sample {age:.0f} min ago" if age is not None else "yes"))
 
     # 6. Do we hold a real reset time, or are we guessing?
@@ -240,6 +266,24 @@ def verdict(cs: list[Check]) -> list[str]:
                 "Fix:  cloophole trust      then restart Claude Code in that folder."]
     if reg and reg.ok is False:
         return [f"Register it first:  {reg.fix}", "Then restart Claude Code."]
+    src = by.get("reset time source")
+    rec = by.get("reset ever recorded")
+    # Both must hold: a Claude-sourced reset AND a sample that is actually current. A
+    # future reset from a three-hour-old sample means Claude stopped reporting.
+    if src and src.ok is True and rec and rec.ok is True:
+        return ["Live usage chain is healthy - cloophole is using Claude's real reset."]
+    quota = by.get("Claude sent quota data")
+    if ran and ran.ok is True and quota and quota.ok is False:
+        return [
+            "Claude IS running our status line -- so trust, registration and restart",
+            "are all fine. What it sends carries no rate_limits, which is where the",
+            "reset time lives, so there is nothing for us to read.",
+            "That happens when the account is not on a plan that reports usage limits",
+            "(Pro/Max do), or the Claude Code build predates it. Payload keys seen:",
+            f"  {quota.detail.split('keys were: ')[-1]}",
+            "Meanwhile cloophole still resumes on time if you set the reset yourself:",
+            "  the window's 'fetch reset time' control, or  cloophole arm \"10pm\".",
+        ]
     if ran and ran.ok is False and tr and tr.ok is True:
         return [
             "Every folder Claude is open in IS trusted, yet the status line has never",

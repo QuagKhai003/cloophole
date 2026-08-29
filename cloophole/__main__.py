@@ -634,6 +634,8 @@ def cmd_statusline(_args: list[str]) -> int:
     """Internal: Claude's statusLine pipes its JSON here every turn. Capture the real
     5h reset time + usage (zero quota), then print a one-line status. Kept lean — runs
     very often, so it imports nothing heavy."""
+    import time as _time
+    _t0 = _time.time()
     from . import statusline
     blob = ""
     try:
@@ -641,6 +643,12 @@ def cmd_statusline(_args: list[str]) -> int:
             blob = sys.stdin.read()
     except Exception:
         blob = ""
+    # Proof of life FIRST, and unconditionally: if Claude sends no rate_limits we write
+    # no status.json, and without this the silence looked identical to never running.
+    try:
+        statusline.record_seen(blob, ms=int((_time.time() - _t0) * 1000))
+    except Exception:
+        pass
     info = statusline.parse(blob)
     if info:
         try:
