@@ -183,9 +183,10 @@ def _track_window(st: state.State, now: datetime, cfg: dict) -> bool:
     target = _grid_next(anchor, now, period, grace)
     if st.fired_window_at and target == _iso(st.fired_window_at):
         target = target + period   # already fired this boundary -> aim at the next
-    if st.window_at == target.isoformat():
+    if st.window_at == target.isoformat() and st.reset_source == "claude":
         return False
     st.window_at = target.isoformat()
+    st.reset_source = "claude"
     return True
 
 
@@ -280,12 +281,24 @@ def _do_fire(st: state.State, cfg: dict, cwds: list[str]) -> None:
             # every tick; a future grid boundary fires exactly once.
             period = timedelta(hours=cfg.get("limit_window_hours", 5))
             grace = timedelta(minutes=_STALE_GRACE_MIN)
-            anchor = _window_anchor(st) or _iso(fired_at) or now
-            target = _grid_next(anchor, now, period, grace)
-            if target == _iso(fired_at):     # never re-aim at the one we just fired
-                target = target + period
-            st.window_at = target.isoformat()
-        log(f"fired -> next window ~{st.window_at}")
+            # NEVER invent a window. `or now` used to make the next target `now + 5h`
+            # whenever Claude had told us nothing -- a number that looks authoritative
+            # and is simply wrong (owner: "never make up 5 hours"). With no real anchor
+            # we clear the target and wait for the statusLine to hand us the truth.
+            anchor = _window_anchor(st) or _iso(fired_at)
+            if anchor is None:
+                st.window_at = None
+                st.reset_source = None
+                log("fired -> next window UNKNOWN (no reset from Claude yet)")
+            else:
+                target = _grid_next(anchor, now, period, grace)
+                if target == _iso(fired_at):   # never re-aim at the one we just fired
+                    target = target + period
+                st.window_at = target.isoformat()
+                st.reset_source = "claude"
+                log(f"fired -> next window ~{st.window_at}")
+        else:
+            log("fired -> next window UNKNOWN (no reset from Claude yet)")
         # PERSISTENT message: kept so the SAME note fires at every reset until you change
         # the box (fired_window_at stops it repeating within one window).
     else:
@@ -340,11 +353,16 @@ def tick(cfg: dict) -> state.State:
                     if dt:
                         reset = dt
                         limit_text = text.strip()[:200]
-            # 3) else fall back to the worst-case window estimate
+            # 3) else fall back to the worst-case window estimate. This is the ONLY
+            # place cloophole still guesses, and only because a limit WAS hit and a
+            # countdown of "unknown" would never resume at all. It is recorded as an
+            # estimate so status/doctor/the window can say so instead of presenting it
+            # as Claude's word, and a recheck is queued to replace it for free.
             estimated = reset is None
             if reset is None:
                 reset = now + timedelta(hours=cfg.get("limit_window_hours", 5))
             st.reset_at = reset.isoformat()
+            st.reset_source = "estimate" if estimated else "claude"
             st.limit_text = limit_text
             st.hook_dir = sig.get("cwd")
             st.phase = state.WAITING
@@ -417,6 +435,28 @@ def tick(cfg: dict) -> state.State:
                 nxt = None
             if nxt is None or now >= nxt:
                 st.recheck_at = st.recheck_at[1:]
+                # FREE first: if Claude has published a real reset since we armed,
+                # take it and skip the probe entirely (a probe costs quota, which is
+                # exactly what the user has none of right now).
+                real = None
+                try:
+                    from . import statusline as _sl
+                    _i = _sl.read_status() or {}
+                    real = datetime.fromisoformat(_i["window_reset_at"])                         if _i.get("window_reset_at") else None
+                except Exception:
+                    real = None
+                if real and real > now and st.reset_source != "claude":
+                    log(f"recheck: statusLine has the real reset {real.isoformat()} "
+                        f"(was {st.reset_source}) -> adopting, no probe spent")
+                    st.reset_at = real.isoformat()
+                    st.reset_source = "claude"
+                    # keep one more look shortly BEFORE the real reset, in case Claude
+                    # moves it again (plan change, early reset)
+                    before = real - timedelta(minutes=cfg.get("recheck_before_min", 10))
+                    if before > now:
+                        st.recheck_at = sorted(set(st.recheck_at) | {before.isoformat()})
+                    state.save_runtime(st)
+                    return st
                 limited, text = probe.probe(cfg)
                 if not limited:
                     log("recheck: no longer limited -> reset reached early")

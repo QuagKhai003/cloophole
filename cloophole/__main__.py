@@ -12,6 +12,7 @@
   cloophole close                  stop the watcher + close the window
   cloophole status                 show state + countdown
   cloophole doctor                 why is the reset time wrong? (live-usage chain)
+  cloophole trust [dir]            let Claude run our statusLine in that folder
   cloophole sessions               list live Claude sessions (by folder)
   cloophole send "<text>"          type text into every live Claude session
   cloophole report "<limit text>"  parse reset time, arm -> WAITING
@@ -43,6 +44,7 @@ USAGE = """cloophole — auto-resume Claude Code after the usage limit resets.
   cloophole close                  stop the watcher + close the window
   cloophole status                 show state + countdown
   cloophole doctor                 why is the reset time wrong? (live-usage chain)
+  cloophole trust [dir]            let Claude run our statusLine in that folder
   cloophole version                show the build id (verify you have the latest exe)
   cloophole sessions               list live Claude sessions (folder + terminal)
   cloophole send "<text>"          type text into every live Claude session
@@ -81,6 +83,46 @@ def cmd_version(_args: list[str]) -> int:
     return 0
 
 
+def _trust_live_dirs() -> None:
+    """Trust the folders Claude is open in right now. Registration is worthless in an
+    untrusted folder: Claude skips hooks AND the statusLine before spawning them, so
+    the real reset time never arrives (B21). Best-effort and silent-on-failure."""
+    try:
+        from . import trust
+        _, cwds = daemon.detect_sessions(config.load())
+        done = trust.trust_dirs([c for c in cwds if c])
+        for d in done:
+            print(f"trusted {trust.path_key(d)} so Claude will run our statusLine")
+    except Exception:
+        pass
+
+
+def cmd_trust(args: list[str]) -> int:
+    """Mark a folder trusted so Claude will actually RUN our statusLine and hook.
+    No argument: every folder cloophole can currently see a Claude session in."""
+    from . import trust
+    dirs = args or []
+    if not dirs:
+        _, cwds = daemon.detect_sessions(config.load())
+        dirs = [c for c in cwds if c]
+        if not dirs:
+            print("no live Claude session to trust; pass a folder: cloophole trust <dir>")
+            return 1
+    for d in dirs:
+        state_ = trust.trusted(d)
+        if state_ is None:
+            print(f"cannot read Claude's config (~/.claude.json) - skipped {d}")
+            continue
+        if state_:
+            print(f"already trusted  {trust.path_key(d)}")
+        elif trust.trust_dir(d):
+            print(f"TRUSTED          {trust.path_key(d)}")
+        else:
+            print(f"could not write  {trust.path_key(d)}")
+    print("restart Claude Code in that folder for it to take effect.")
+    return 0
+
+
 def cmd_doctor(_args: list[str]) -> int:
     """Diagnose the live-usage chain end to end. Registering the statusLine is not
     enough: Claude skips hooks AND the statusLine when workspace trust was never
@@ -97,7 +139,15 @@ def cmd_status(_args: list[str]) -> int:
     watching = runner.is_gui_running()  # the window IS the watcher now
     print(f"watcher      {'running (window open)' if watching else 'stopped (open the window)'}")
     print(f"phase        {st.phase}")
-    print(f"reset_at     {st.reset_at or '-'}{_fmt_countdown(st)}")
+    src = {"claude": "from Claude (real)", "user": "you typed it",
+           "estimate": "ESTIMATE - not Claude's"}.get(st.reset_source, "")
+    print(f"reset_at     {st.reset_at or '-'}{_fmt_countdown(st)}"
+          + (f"  [{src}]" if st.reset_at and src else ""))
+    if st.window_at:
+        print(f"next window  {st.window_at}"
+              + ("  [from Claude (real)]" if st.reset_source == "claude" else ""))
+    elif not st.reset_at:
+        print("next window  unknown - Claude has not given us a reset time yet")
     print(f"live session {'yes' if live else 'no'}")
     print(f"work_dir     {st.work_dir or '(all live sessions)'}")
     print(f"queued       {st.queue_note or '(fallback)'}")
@@ -121,6 +171,7 @@ def cmd_report(args: list[str]) -> int:
         return 1
     st = state.load()
     st.reset_at = dt.isoformat()
+    st.reset_source = "user"      # you typed it: never overwritten by a guess
     st.limit_text = text
     st.phase = state.WAITING
     state.save_runtime(st)
@@ -213,12 +264,13 @@ def cmd_clear(_args: list[str]) -> int:
     st.reset_at = None
     st.limit_text = None
     st.last_error = None
-    # drop the 5h cadence anchor too, so it re-seeds a fresh window +5h from now
+    # drop the cadence anchor too, so the next real reset from Claude re-seeds it
     # (recovers a drifted/wrong window_at without reinstalling).
     st.window_at = None
     st.fired_window_at = None
+    st.reset_source = None
     state.save_runtime(st)
-    print("cleared -> WATCHING (5h cadence restarts +5h from now)")
+    print("cleared -> WATCHING (waiting for Claude's next real reset)")
     return 0
 
 
@@ -310,6 +362,7 @@ def cmd_open(_args: list[str]) -> int:
             print("  its own 5h grid. To hand the slot over: cloophole hook on --force")
     except Exception:
         pass
+    _trust_live_dirs()
     runner.launch_gui()
     print("Opening cloophole… (the window watches for the limit; keep it open).")
     return 0
@@ -337,6 +390,7 @@ def cmd_hook(args: list[str]) -> int:
             statusline.install_statusline_wsl()
         except Exception:
             pass
+        _trust_live_dirs()
         print(f"limit auto-detect hook installed -> {claude_hook.settings_path()}")
         # The statusLine is a SEPARATE registration and it can legitimately refuse.
         # Report the real outcome — printing a blind success here hid the failure and
@@ -523,6 +577,7 @@ COMMANDS = {
     "close": cmd_close,
     "status": cmd_status,
     "doctor": cmd_doctor,
+    "trust": cmd_trust,
     "version": cmd_version,
     "sessions": cmd_sessions,
     "send": cmd_send,
