@@ -37,9 +37,12 @@ from . import claude_hook, config, fire, probe, state
 from .paths import log_file, pid_file
 
 
-def _due_to_poll(st: state.State, cfg: dict, now: datetime) -> bool:
+def _due_to_poll(st: state.State, cfg: dict, now: datetime,
+                 live: bool = True) -> bool:
     if not cfg.get("poll_enabled"):
         return False
+    if not live:
+        return False        # no session to resume -> a probe can only spend quota
     if not st.last_poll:
         return True
     try:
@@ -52,8 +55,9 @@ def _due_to_poll(st: state.State, cfg: dict, now: datetime) -> bool:
 def _due_to_refetch(st: state.State, cfg: dict, now: datetime) -> bool:
     """The separate 1-hour loop: catch the limit on our own (WATCHING) and refresh
     the reset time (WAITING). Distinct from poll_enabled and the surgical rechecks."""
-    if not cfg.get("auto_refetch", True):
-        return False
+    if not cfg.get("auto_refetch", False):   # MUST match config.py's default: a True
+        return False                         # here made an older/partial config probe
+                                             # every hour without the user asking
     if not st.last_poll:
         return True
     try:
@@ -322,7 +326,23 @@ def _auto_fallback(st: state.State, cfg: dict, live: bool, now: datetime) -> boo
     flipped -- a real transition, so the caller may save state.
     """
     global _waiting_since
-    if not cfg.get("auto_fallback_poll", True) or cfg.get("poll_enabled"):
+    if not cfg.get("auto_fallback_poll", True):
+        return False
+    if cfg.get("poll_enabled"):
+        # Already polling. If WE switched it on and Claude has since started reporting,
+        # switch it back off: the statusLine is free and the probe is not.
+        if st.auto_fallback_at:
+            try:
+                from . import statusline
+                if statusline.read_seen():
+                    from . import config as _cfg
+                    _cfg.set_("poll_enabled", False)
+                    st.auto_fallback_at = None
+                    log("Claude is reporting again -> native quota poll OFF "
+                        "(back to the free statusLine)")
+                    return True
+            except Exception:
+                pass
         return False
     if not live:
         _waiting_since = None
@@ -457,7 +477,7 @@ def tick(cfg: dict) -> state.State:
 
     # WATCHING: the idle poll AND the 1h refetch loop both probe to catch the limit
     # on our own (a backup to the hook). Either being due triggers one probe.
-    if st.phase == state.WATCHING and (_due_to_poll(st, cfg, now)
+    if st.phase == state.WATCHING and (_due_to_poll(st, cfg, now, live)
                                        or _due_to_refetch(st, cfg, now)):
         st.last_poll = now.isoformat()
         limited, text = probe.probe(cfg)
