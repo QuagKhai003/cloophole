@@ -36,6 +36,12 @@ DEFAULTS: dict[str, Any] = {
                                     # show the worst-case +window estimate until a recheck.
     "recheck_after_min": 10,        # confirm the limit ~10 min after it's first detected
     "recheck_before_min": 10,       # confirm again ~10 min before the estimated reset
+    "recheck_probe": False,         # may a re-check fall back to a QUOTA-SPENDING probe?
+                                    # OFF: re-checks read only what Claude already
+                                    # published (free). A probe made while you are still
+                                    # limited is refused and costs ~nothing, but one made
+                                    # after the limit lifted is a real call -- so the
+                                    # default never risks it.
     "fire_on_window_reset": True,   # Also resume when the 5-HOUR QUOTA WINDOW rolls over
                                     # (not just after an actual limit hit) — but ONLY if you
                                     # queued a message. No message = nothing fires, so this

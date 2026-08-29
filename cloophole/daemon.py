@@ -442,7 +442,8 @@ def tick(cfg: dict) -> state.State:
                 try:
                     from . import statusline as _sl
                     _i = _sl.read_status() or {}
-                    real = datetime.fromisoformat(_i["window_reset_at"])                         if _i.get("window_reset_at") else None
+                    _w = _i.get("window_reset_at")
+                    real = datetime.fromisoformat(_w) if _w else None
                 except Exception:
                     real = None
                 if real and real > now and st.reset_source != "claude":
@@ -455,6 +456,14 @@ def tick(cfg: dict) -> state.State:
                     before = real - timedelta(minutes=cfg.get("recheck_before_min", 10))
                     if before > now:
                         st.recheck_at = sorted(set(st.recheck_at) | {before.isoformat()})
+                    state.save_runtime(st)
+                    return st
+                if not cfg.get("recheck_probe", False):
+                    # Free sources had nothing new. Rather than spend quota to ask,
+                    # keep what we have; the countdown still fires on schedule and the
+                    # statusLine will correct it for free the moment Claude publishes.
+                    log(f"recheck: nothing new for free (reset {st.reset_at}, "
+                        f"{st.reset_source}); not probing (recheck_probe=off)")
                     state.save_runtime(st)
                     return st
                 limited, text = probe.probe(cfg)
