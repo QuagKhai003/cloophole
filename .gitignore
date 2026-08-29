@@ -36,3 +36,5 @@ wsldiag.ps1
 diag-5h.ps1
 getstatecontent.txt
 outputreset.txt
+diag-newpc.ps1
+fix-statusline.ps1

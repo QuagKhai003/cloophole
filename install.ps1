@@ -82,7 +82,9 @@ Write-Host "installed. $ver" -ForegroundColor Green
 
 # --- launch it: fresh install OR update both end with the app running ----------
 Write-Host "opening cloophole..." -ForegroundColor Cyan
-try { & $ExePath open | Out-Null } catch {}
+# Do NOT swallow this: `open` reports whether the statusLine reader could be
+# registered, and that warning is the only sign the real reset time is off.
+try { & $ExePath open } catch {}
 
 Write-Host ""
 Write-Host "Done. The cloophole window is open and watching." -ForegroundColor Green
