@@ -1,0 +1,143 @@
+"""Diagnose the live-usage chain: is Claude actually running our statusLine? (B21)
+
+@context  The real 5h reset reaches cloophole only through Claude's statusLine:
+          Claude -> `cloophole statusline` -> status.json -> daemon._window_anchor.
+          Registering the command is NOT enough — Claude Code silently refuses to
+          execute hooks AND the statusLine when the workspace trust dialog has not
+          been accepted, or when `disableAllHooks` is set. Both refusals happen
+          before our process is spawned, so cloophole sees only silence: no
+          status.json, and the daemon falls back to its own 5h grid with no way for
+          the user to tell. This module turns that silence into a verdict.
+@done     checks() -> ordered list of Check(ok, label, detail, fix); report() renders
+          them. Pure-ish: reads OUR status.json and the settings.json we already
+          write; infers the Claude-side gate from the symptom.
+@todo     surface the same verdict in the GUI status card.
+@limits   GOLDEN RULE: reads no Claude transcript/session/internal state. Trust is
+          INFERRED from our own missing status.json, never read from ~/.claude.json.
+@affects  CLI `doctor` (__main__.cmd_doctor). Reads statusline.read_status() +
+          statusline.statusline_installed()/foreign_statusline() and claude_hook.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Optional
+
+STALE_MIN = 30          # a live Claude writes status.json every turn
+
+
+@dataclass
+class Check:
+    ok: Optional[bool]  # True pass, False fail, None = informational
+    label: str
+    detail: str = ""
+    fix: str = ""
+
+
+def _age_min(iso: Optional[str]) -> Optional[float]:
+    if not iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(iso)
+    except (ValueError, TypeError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - dt).total_seconds() / 60.0
+
+
+def checks() -> list[Check]:
+    from . import claude_hook, statusline
+    out: list[Check] = []
+
+    p = claude_hook.settings_path()
+    data = claude_hook._load(p)
+    out.append(Check(None, "claude settings", str(p)))
+
+    # 1. Is our statusLine command registered at all?
+    foreign = statusline.foreign_statusline()
+    if statusline.statusline_installed():
+        out.append(Check(True, "statusLine registered", "cloophole"))
+    elif foreign:
+        out.append(Check(False, "statusLine registered", f"taken by: {foreign}",
+                         "cloophole hook on --force"))
+    else:
+        out.append(Check(False, "statusLine registered", "absent",
+                         "cloophole hook on"))
+
+    # 2. disableAllHooks kills hooks AND the statusLine (Claude Code 2.1.x).
+    if data.get("disableAllHooks") is True:
+        out.append(Check(False, "disableAllHooks", "true - Claude skips ALL hooks "
+                         "and the statusLine",
+                         'remove "disableAllHooks" from ' + str(p)))
+    else:
+        out.append(Check(True, "disableAllHooks", "not set"))
+
+    # 3. Is the limit hook there too? (same trust gate applies to it)
+    out.append(Check(claude_hook.hook_installed(), "limit hook registered",
+                     "StopFailure/rate_limit",
+                     "" if claude_hook.hook_installed() else "cloophole hook on"))
+
+    # 4. The proof: has Claude ever actually RUN the command?
+    info = statusline.read_status()
+    age = _age_min((info or {}).get("ts"))
+    if not info:
+        out.append(Check(False, "Claude ran our statusLine", "never - no status.json",
+                         "see VERDICT below"))
+    elif age is not None and age > STALE_MIN:
+        out.append(Check(False, "Claude ran our statusLine",
+                         f"last sample {age:.0f} min ago (stale)",
+                         "see VERDICT below"))
+    else:
+        out.append(Check(True, "Claude ran our statusLine",
+                         f"last sample {age:.0f} min ago" if age is not None else "yes"))
+
+    # 5. Do we hold a real reset time, or are we guessing?
+    reset = (info or {}).get("window_reset_at")
+    if reset:
+        out.append(Check(True, "reset time source", f"Claude (live): {reset}"))
+    else:
+        out.append(Check(False, "reset time source",
+                         "SELF-COUNTED 5h grid - cloophole is guessing",
+                         "fix the checks above"))
+    return out
+
+
+def verdict(cs: list[Check]) -> list[str]:
+    """The one thing to actually do next."""
+    by = {c.label: c for c in cs}
+    ran = by.get("Claude ran our statusLine")
+    reg = by.get("statusLine registered")
+    if reg and reg.ok is False:
+        return [f"Register it first:  {reg.fix}", "Then restart Claude Code."]
+    if ran and ran.ok is False:
+        return [
+            "The command IS registered but Claude has never executed it. Claude Code",
+            "skips hooks and the statusLine BEFORE spawning them when:",
+            "  1. the workspace trust dialog was not accepted for that folder",
+            '     -> Claude: \"Status line command skipped: workspace trust not',
+            '        accepted\". Run claude in that folder and answer YES to',
+            "        \"Do you trust the files in this folder?\"",
+            "  2. disableAllHooks is true in settings.json",
+            "  3. Claude Code has not been restarted since registration",
+            "     (settings are read once, at startup)",
+            "Fix whichever applies, start a NEW claude session, send one message,",
+            "then run `cloophole doctor` again.",
+        ]
+    return ["Live usage chain is healthy - cloophole is using Claude's real reset."]
+
+
+def report() -> str:
+    cs = checks()
+    w = max(len(c.label) for c in cs)
+    lines = []
+    for c in cs:
+        mark = "  " if c.ok is None else ("OK" if c.ok else "!!")
+        lines.append(f"{mark} {c.label.ljust(w)}  {c.detail}")
+        if c.fix and not c.ok:
+            lines.append(f"{'  '} {' '.ljust(w)}  fix: {c.fix}")
+    lines.append("")
+    lines.append("VERDICT")
+    lines.extend("  " + v for v in verdict(cs))
+    return "\n".join(lines)

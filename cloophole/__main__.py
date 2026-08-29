@@ -11,6 +11,7 @@
   cloophole open                   start the watcher + open the app window
   cloophole close                  stop the watcher + close the window
   cloophole status                 show state + countdown
+  cloophole doctor                 why is the reset time wrong? (live-usage chain)
   cloophole sessions               list live Claude sessions (by folder)
   cloophole send "<text>"          type text into every live Claude session
   cloophole report "<limit text>"  parse reset time, arm -> WAITING
@@ -41,6 +42,7 @@ USAGE = """cloophole — auto-resume Claude Code after the usage limit resets.
   cloophole open                   start the watcher + open the app window
   cloophole close                  stop the watcher + close the window
   cloophole status                 show state + countdown
+  cloophole doctor                 why is the reset time wrong? (live-usage chain)
   cloophole version                show the build id (verify you have the latest exe)
   cloophole sessions               list live Claude sessions (folder + terminal)
   cloophole send "<text>"          type text into every live Claude session
@@ -76,6 +78,15 @@ def cmd_version(_args: list[str]) -> int:
     except Exception:
         BUILD = "dev"
     print(f"cloophole build {BUILD}")
+    return 0
+
+
+def cmd_doctor(_args: list[str]) -> int:
+    """Diagnose the live-usage chain end to end. Registering the statusLine is not
+    enough: Claude skips hooks AND the statusLine when workspace trust was never
+    accepted or disableAllHooks is set, so 'registered' can still mean 'never ran'."""
+    from . import doctor
+    print(doctor.report())
     return 0
 
 
@@ -511,6 +522,7 @@ COMMANDS = {
     "hook": cmd_hook,
     "close": cmd_close,
     "status": cmd_status,
+    "doctor": cmd_doctor,
     "version": cmd_version,
     "sessions": cmd_sessions,
     "send": cmd_send,
