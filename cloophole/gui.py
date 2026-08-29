@@ -6,8 +6,12 @@
           resume there; default all ticked) + a message box per session.
 @done     run(): single-instance Tk window, fast refresh, phase badge, message field
           (bulk/per-session), hook on/off line, scrollable per-session checkboxes
-          (excluded_dirs); buttons = Resume now / Not limited-clear / Close. Two
-          threads: detect (display) + watch (daemon.tick). Stdlib tkinter only.
+          (excluded_dirs); buttons = Resume now / Not limited-clear (no Close -- the
+          title-bar X already cleans up). The "fetch reset time" link FETCHES Claude's
+          published reset (statusline.next_reset) and only offers manual typing when
+          Claude has published nothing -- it is the escape hatch for when the automatic
+          pickup did not happen. Two threads: detect (display) + watch (daemon.tick).
+          Stdlib tkinter only.
 @todo     mac/Linux polish.
 @limits   Needs a display. The window IS the watcher — CLOSING IT STOPS WATCHING.
           One window at a time (gui.pid). `cloophole daemon` still runs headless.
@@ -179,7 +183,7 @@ def run() -> None:
     v_dot.pack(side="left", padx=(0, 8))
     v_status = lbl(phase_row, "", FG, ("Segoe UI", 11, "bold"), bg=PANEL)
     v_status.pack(side="left")
-    set_link = tk.Label(phase_row, text="set reset time", fg=ACCENT, bg=PANEL,
+    set_link = tk.Label(phase_row, text="fetch reset time", fg=ACCENT, bg=PANEL,
                         font=("Segoe UI", 8, "underline"), cursor="hand2")
     set_link.pack(side="right")
     set_link.bind("<Button-1>", lambda _e: set_reset_time())
@@ -487,42 +491,8 @@ def run() -> None:
         st.recheck_at = []
         state.save_runtime(st)
 
-    def use_claude_reset():
-        """One click: take the reset time Claude has already published and count down
-        to it. No typing, no guessing -- this is the same value the daemon uses, so
-        what the window shows and what fires are the same number."""
-        from . import statusline as _sl
-        info = _sl.read_status() or {}
-        now = datetime.now(timezone.utc)
-        dt = _sl.next_reset(info, now,
-                            _config.load().get("limit_window_hours", 5))
-        if not dt:
-            msg = ("Claude hasn't given us a reset time yet." + NL + NL +
-                   "That means its status line isn't running -- usually an untrusted "
-                   "folder, or Claude needs a restart. Run 'cloophole doctor' to see "
-                   "which." + NL + NL + "Type the time in manually instead?")
-            if messagebox.askyesno("cloophole", msg):
-                set_reset_time()
-            return
-        st = state.load()
-        st.reset_at = dt.isoformat()
-        st.reset_source = "claude"
-        st.limit_text = "(from Claude)"
-        st.manual_reset = False      # it is Claude's value, so let rechecks refine it
-        st.recheck_at = []
-        st.phase = state.WAITING
-        state.save_runtime(st)
-        pct = info.get("used_pct")
-        used = (" 5h usage right now: {:.0f}%.".format(pct)
-                if isinstance(pct, (int, float)) else "")
-        messagebox.showinfo(
-            "cloophole",
-            "Using Claude's reset time: {:%I:%M %p}.".format(dt.astimezone()) + used
-            + NL + NL + "It will resume your ticked sessions then.")
-
-    def set_reset_time():
-        # Let the user type the reset time they can already see in Claude (e.g. it
-        # shows "resets 10pm") so the countdown is live BEFORE they hit the limit.
+    def _type_reset_time():
+        """Fallback: let the user type the time they can see in Claude."""
         from tkinter import simpledialog
 
         from .reset_parser import parse_user_time
@@ -540,20 +510,52 @@ def run() -> None:
             return
         st = state.load()
         st.reset_at = dt.isoformat()
+        st.reset_source = "user"     # your truth: re-checks never second-guess it
         st.limit_text = "(set manually)"
         st.manual_reset = True
         st.recheck_at = []
         st.phase = state.WAITING
         state.save_runtime(st)
         messagebox.showinfo(
-            "cloophole", f"Counting down to {dt.astimezone():%I:%M %p}. "
-            "It will resume your ticked sessions then.")
+            "cloophole", "Counting down to {:%I:%M %p}. ".format(dt.astimezone())
+            + "It will resume your ticked sessions then.")
+
+    def set_reset_time():
+        """The one reset-time control. FETCHES Claude's real reset first -- this is the
+        manual escape hatch for when the automatic pickup did not happen -- and only
+        falls back to typing when Claude has published nothing at all."""
+        from . import statusline as _sl
+        now = datetime.now(timezone.utc)
+        info = _sl.read_status() or {}
+        dt = _sl.next_reset(info, now, _config.load().get("limit_window_hours", 5))
+        if not dt:
+            msg = ("Claude hasn't given us a reset time yet." + NL + NL +
+                   "That means its status line isn't running -- usually an untrusted "
+                   "folder, or Claude needs a restart. Run 'cloophole doctor' to see "
+                   "which." + NL + NL + "Type the time in manually instead?")
+            if messagebox.askyesno("cloophole", msg):
+                _type_reset_time()
+            return
+        st = state.load()
+        st.reset_at = dt.isoformat()
+        st.reset_source = "claude"
+        st.limit_text = "(from Claude)"
+        st.manual_reset = False      # Claude's value, so re-checks may refine it
+        st.recheck_at = []
+        st.phase = state.WAITING
+        state.save_runtime(st)
+        pct = info.get("used_pct")
+        used = (" 5h usage right now: {:.0f}%.".format(pct)
+                if isinstance(pct, (int, float)) else "")
+        messagebox.showinfo(
+            "cloophole",
+            "Using Claude's reset time: {:%I:%M %p}.".format(dt.astimezone()) + used
+            + NL + NL + "It will resume your ticked sessions then.")
 
     mkbtn(actions, "▶  Resume now", do_resume, accent=True, grid=(0, 0), columnspan=2)
-    mkbtn(actions, "⟳  Use Claude's reset time", use_claude_reset, grid=(1, 0),
+    # No Close button: the title-bar X already runs _cleanup via WM_DELETE_WINDOW.
+    mkbtn(actions, "Reset the detected time limit", clear_limit, grid=(1, 0),
           columnspan=2)
-    mkbtn(actions, "Reset the detected time limit", clear_limit, grid=(2, 0))
-    mkbtn(actions, "Close", lambda: (_cleanup(), root.destroy()), grid=(2, 1))
 
     # ---------- live refresh ----------
     def refresh():
