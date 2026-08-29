@@ -14,6 +14,8 @@
 @todo     surface the same verdict in the GUI status card.
 @limits   GOLDEN RULE: reads no Claude transcript/session/internal state. Trust is
           INFERRED from our own missing status.json, never read from ~/.claude.json.
+          Reads only CONFIG we are already part of: the settings.json we write, and
+          the admin policy file/registry key that can override it.
 @affects  CLI `doctor` (__main__.cmd_doctor). Reads statusline.read_status() +
           statusline.statusline_installed()/foreign_statusline() and claude_hook.
 """
@@ -25,6 +27,13 @@ from datetime import datetime, timezone
 from typing import Optional
 
 STALE_MIN = 30          # a live Claude writes status.json every turn
+
+# Claude Code 2.1.x reads admin policy from either of these (its own error string:
+# "SOFTWARE/Policies/ClaudeCode registry key or C:/Program Files/ClaudeCode/
+# managed-settings.json"). When policy is in force, Claude swaps OUR statusLine for
+# the policy's own -- ours is not warned about, it is simply never looked at.
+POLICY_FILE = r"C:\Program Files\ClaudeCode\managed-settings.json"
+POLICY_KEY = r"SOFTWARE\Policies\ClaudeCode"
 
 
 @dataclass
@@ -45,6 +54,29 @@ def _age_min(iso: Optional[str]) -> Optional[float]:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return (datetime.now(timezone.utc) - dt).total_seconds() / 60.0
+
+
+def _policy() -> tuple[Optional[dict], str]:
+    """Admin policy settings: (data, where). None = no policy present; {} = present
+    but empty/unreadable, which we still surface because it proves a policy exists."""
+    import json
+    from pathlib import Path
+    f = Path(POLICY_FILE)
+    if f.exists():
+        try:
+            return json.loads(f.read_text(encoding="utf-8")), POLICY_FILE
+        except (json.JSONDecodeError, OSError):
+            return {}, POLICY_FILE
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, POLICY_KEY) as k:
+            out = {}
+            for i in range(winreg.QueryInfoKey(k)[1]):
+                name, val, _ = winreg.EnumValue(k, i)
+                out[name] = val
+            return out, "HKLM\\" + POLICY_KEY
+    except (OSError, ImportError, ValueError):
+        return None, ""
 
 
 def checks() -> list[Check]:
@@ -68,18 +100,34 @@ def checks() -> list[Check]:
 
     # 2. disableAllHooks kills hooks AND the statusLine (Claude Code 2.1.x).
     if data.get("disableAllHooks") is True:
-        out.append(Check(False, "disableAllHooks", "true - Claude skips ALL hooks "
-                         "and the statusLine",
+        out.append(Check(False, "disableAllHooks", "true - Claude then IGNORES your "
+                         "statusLine entirely (it reads the admin policy's instead)",
                          'remove "disableAllHooks" from ' + str(p)))
     else:
         out.append(Check(True, "disableAllHooks", "not set"))
 
-    # 3. Is the limit hook there too? (same trust gate applies to it)
+    # 3. Admin policy silently WINS over our registration (Claude's m_e()).
+    pol, where = _policy()
+    if pol is None:
+        out.append(Check(True, "admin policy", "none"))
+    elif not pol:
+        out.append(Check(None, "admin policy", f"{where} (present, unreadable)"))
+    else:
+        bad = [k for k in ("disableAllHooks", "allowManagedHooksOnly") if pol.get(k)]
+        if bad or "statusLine" in pol:
+            out.append(Check(False, "admin policy",
+                             f"{where} sets {', '.join(bad + (['statusLine'] if 'statusLine' in pol else []))}"
+                             " - Claude uses the POLICY statusLine, not ours",
+                             "an administrator controls this file/key"))
+        else:
+            out.append(Check(True, "admin policy", f"{where} (nothing that blocks us)"))
+
+    # 4. Is the limit hook there too? (same trust gate applies to it)
     out.append(Check(claude_hook.hook_installed(), "limit hook registered",
                      "StopFailure/rate_limit",
                      "" if claude_hook.hook_installed() else "cloophole hook on"))
 
-    # 4. The proof: has Claude ever actually RUN the command?
+    # 5. The proof: has Claude ever actually RUN the command?
     info = statusline.read_status()
     age = _age_min((info or {}).get("ts"))
     if not info:
@@ -93,7 +141,7 @@ def checks() -> list[Check]:
         out.append(Check(True, "Claude ran our statusLine",
                          f"last sample {age:.0f} min ago" if age is not None else "yes"))
 
-    # 5. Do we hold a real reset time, or are we guessing?
+    # 6. Do we hold a real reset time, or are we guessing?
     reset = (info or {}).get("window_reset_at")
     if reset:
         out.append(Check(True, "reset time source", f"Claude (live): {reset}"))
@@ -109,6 +157,11 @@ def verdict(cs: list[Check]) -> list[str]:
     by = {c.label: c for c in cs}
     ran = by.get("Claude ran our statusLine")
     reg = by.get("statusLine registered")
+    pol = by.get("admin policy")
+    if pol and pol.ok is False:
+        return ["Admin policy overrides the statusLine on this machine:",
+                f"  {pol.detail}",
+                "cloophole cannot win that fight - the policy file/key decides."]
     if reg and reg.ok is False:
         return [f"Register it first:  {reg.fix}", "Then restart Claude Code."]
     if ran and ran.ok is False:
@@ -119,9 +172,12 @@ def verdict(cs: list[Check]) -> list[str]:
             '     -> Claude: \"Status line command skipped: workspace trust not',
             '        accepted\". Run claude in that folder and answer YES to',
             "        \"Do you trust the files in this folder?\"",
-            "  2. disableAllHooks is true in settings.json",
+            "  2. disableAllHooks is true in settings.json (Claude then reads the",
+            "     admin policy's statusLine instead of yours - silently)",
             "  3. Claude Code has not been restarted since registration",
             "     (settings are read once, at startup)",
+            "  4. the folder you are IN is untrusted even though another one is -",
+            "     trust is per folder, so check the folder Claude is running in",
             "Fix whichever applies, start a NEW claude session, send one message,",
             "then run `cloophole doctor` again.",
         ]
