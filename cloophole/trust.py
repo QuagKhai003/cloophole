@@ -10,7 +10,10 @@
           first change) / trusted (so we never write when we don't have to) /
           ensure_quota_trusted (our own empty folder, so a machine with NO trusted
           project can still be asked about quota).
-@limits   WINDOWS/POSIX path-literal match: Claude keys projects by the exact absolute
+@limits   HOME IS UNFIXABLE: Claude never persists trust for the home directory, so
+          trust_dir() refuses it rather than writing a flag Claude ignores. The user
+          must run Claude from a project folder.
+@limits1  WINDOWS/POSIX path-literal match: Claude keys projects by the exact absolute
           path string it was launched with, so we write the same form we were given.
           Racy by nature -- Claude rewrites ~/.claude.json on its own events; we
           read-modify-write immediately and keep a .bak. SECURITY: trusting a folder
@@ -71,6 +74,18 @@ def _load(p: Path) -> Optional[dict]:
         return None
 
 
+def is_home(d: str) -> bool:
+    """Is this the user's HOME folder? Claude never saves trust for it. Verbatim from
+    Claude Code 2.1.251: "<dir> is your home directory, and for security
+    home-directory trust is never saved, so running `claude` here first won't help.
+    Run `claude rc` from a project directory instead." So writing the flag for home is
+    pointless -- the only fix is to run Claude from a project folder."""
+    try:
+        return path_key(d).lower() == path_key(str(Path.home())).lower()
+    except (OSError, ValueError):
+        return False
+
+
 def trusted(d: str) -> Optional[bool]:
     """True/False for a known folder, None when the store is missing/unreadable."""
     data = _load(store_path())
@@ -89,6 +104,8 @@ def trust_dir(d: str) -> bool:
 
     Never rewrites a file we could not parse -- clobbering Claude's project history
     would be far worse than a missing status line."""
+    if is_home(d):
+        return False        # Claude discards home-directory trust; writing it lies
     p = store_path()
     data = _load(p)
     if data is None:
