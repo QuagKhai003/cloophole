@@ -12,13 +12,17 @@ zero quota, BEFORE any limit is hit (ADR-0014).
           (UNBRANDED — shows in every project's status bar);
           install/uninstall for BOTH the Windows ~/.claude AND the default WSL distro's
           ~/.claude (via the \\wsl$ path, command runs our exe through WSL interop), so a
-          WSL-only setup still gets the reset time. Never clobbers a user's statusLine.
+          WSL-only setup still gets the reset time. Never clobbers a user's statusLine
+          unless install_statusline(force=True); foreign_statusline() names the squatter
+          so callers can REPORT the refusal instead of printing a blind success (B20).
 @todo     non-default WSL distros.
 @limits   Pro/Max only; populated after the first API response while Claude runs. The
           WSL command runs our exe per turn via interop (heavier) — `hook off` removes it.
 @affects  CLI `statusline` (fast path) writes status.json; gui reads it; daemon prefers
           its window_reset_at for an accurate limit reset. Shares settings_path() with
-          claude_hook.
+          claude_hook. `__main__.cmd_hook`/`cmd_open` print statusline_installed() +
+          foreign_statusline(); `hook on --force` maps to install_statusline(force=True);
+          install.ps1 must NOT swallow `open`'s output (B20).
 """
 
 from __future__ import annotations
@@ -221,21 +225,39 @@ def _command() -> str:
     return "cloophole statusline"
 
 
+def _sl_command(data: dict) -> str:
+    """The statusLine command recorded in a settings dict. Tolerates the plain-string
+    shape some users write ("statusLine": "cmd") — the dict-only read used to raise
+    AttributeError, which `open` swallowed and reported as success."""
+    sl = data.get("statusLine")
+    if isinstance(sl, dict):
+        return sl.get("command") or ""
+    if isinstance(sl, str):
+        return sl
+    return ""
+
+
 def statusline_installed() -> bool:
     from . import claude_hook
-    data = claude_hook._load(claude_hook.settings_path())
-    sl = data.get("statusLine") or {}
-    return "statusline" in (sl.get("command") or "")
+    return "statusline" in _sl_command(claude_hook._load(claude_hook.settings_path()))
 
 
-def install_statusline() -> bool:
+def foreign_statusline() -> Optional[str]:
+    """The user's OWN statusLine command occupying the slot, or None if it is free or
+    already ours. This is the reason install_statusline() refuses — callers must be
+    able to SAY so instead of printing a blind success."""
+    from . import claude_hook
+    cmd = _sl_command(claude_hook._load(claude_hook.settings_path()))
+    return cmd if cmd and "statusline" not in cmd else None
+
+
+def install_statusline(force: bool = False) -> bool:
     """Register our statusLine command. Returns False (and leaves it alone) if the
-    user already has their OWN statusLine — we never clobber it."""
+    user already has their OWN statusLine — we never clobber it unless `force`."""
     from . import claude_hook
     p = claude_hook.settings_path()
     data = claude_hook._load(p)
-    existing = data.get("statusLine")
-    if existing and "statusline" not in ((existing or {}).get("command") or ""):
+    if foreign_statusline() and not force:
         return False
     data["statusLine"] = {"type": "command", "command": _command(), "padding": 0}
     claude_hook._save(p, data)

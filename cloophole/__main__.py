@@ -293,8 +293,10 @@ def cmd_open(_args: list[str]) -> int:
         if statusline.install_statusline():
             print("live usage on: reading Claude's statusLine (real reset time + %).")
         elif not statusline.statusline_installed():
-            print("note: you have a custom Claude statusLine — left it as-is "
-                  "(live usage countdown off).")
+            print("note: you have a custom Claude statusLine — left it as-is:")
+            print(f"    {statusline.foreign_statusline()}")
+            print("  so cloophole cannot read the real reset time and falls back to")
+            print("  its own 5h grid. To hand the slot over: cloophole hook on --force")
     except Exception:
         pass
     runner.launch_gui()
@@ -315,15 +317,28 @@ def cmd_hook(args: list[str]) -> int:
     statusLine reader (real reset time + usage %)."""
     from . import claude_hook, statusline
     if args and args[0] == "on":
+        force = "--force" in args[1:]
         claude_hook.install_hook()
-        statusline.install_statusline()
+        foreign = statusline.foreign_statusline()
+        statusline.install_statusline(force=force)
         try:
             claude_hook.install_hook_wsl()
             statusline.install_statusline_wsl()
         except Exception:
             pass
         print(f"limit auto-detect hook installed -> {claude_hook.settings_path()}")
-        print("  restart Claude Code to load it.")
+        # The statusLine is a SEPARATE registration and it can legitimately refuse.
+        # Report the real outcome — printing a blind success here hid the failure and
+        # left the daemon guessing the reset time instead of reading Claude's.
+        if statusline.statusline_installed():
+            print("statusLine reader ON"
+                  + (f" (replaced your own: {foreign})" if force and foreign else ""))
+        else:
+            print(f"statusLine reader OFF — you already have your own statusLine:")
+            print(f"    {foreign}")
+            print("  cloophole will not clobber it, so it never sees the real reset")
+            print("  time. Remove yours, or run:  cloophole hook on --force")
+        print("  restart Claude Code to load it (settings load at startup only).")
     elif args and args[0] == "off":
         gone = claude_hook.uninstall_hook()
         gone = statusline.uninstall_statusline() or gone
