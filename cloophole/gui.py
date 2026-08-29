@@ -191,6 +191,10 @@ def run() -> None:
     v_count = lbl(sc, "", ACCENT, ("Segoe UI", 24, "bold"), bg=PANEL)
     v_meta = lbl(sc, "", SUB, ("Segoe UI", 9), bg=PANEL, justify="left")
     v_meta.pack(anchor="w", padx=12, pady=(4, 10))
+    # Health line: says whether the countdown is Claude's real time or still missing,
+    # so the window answers that WITHOUT the user running a diagnostic command.
+    v_health = lbl(sc, "", SUB, ("Segoe UI", 8), bg=PANEL, justify="left")
+    v_health.pack(anchor="w", padx=12, pady=(0, 8))
 
     # ---------- message + mode ----------
     rw = tk.Frame(root, bg=BG)
@@ -565,6 +569,22 @@ def run() -> None:
             from . import statusline as _sl
             info = _sl.read_status()
             _now = datetime.now(timezone.utc)
+            # one short line on where the countdown comes from (or why it is missing)
+            try:
+                seen = _sl.read_seen()
+                if info and info.get("window_reset_at"):
+                    v_health.config(text="reset time: from Claude (live)", fg=SUB)
+                elif _cfg.load().get("poll_enabled"):
+                    v_health.config(text="reset time: asking Claude directly "
+                                         "(Claude never ran our status line)", fg=SUB)
+                elif seen:
+                    v_health.config(text="reset time: waiting - Claude runs our status "
+                                         "line but sends no usage numbers yet", fg=SUB)
+                else:
+                    v_health.config(text="reset time: waiting for Claude's status line "
+                                         "(auto-fallback if it stays quiet)", fg=SUB)
+            except Exception:
+                pass
             week_dt = _iso_dt(info.get("week_reset_at")) if info else None
             usage = (f"{info['used_pct']:.0f}% of 5h used"
                      if info and "used_pct" in info else None)

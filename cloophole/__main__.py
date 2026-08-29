@@ -400,6 +400,22 @@ def cmd_open(_args: list[str]) -> int:
     _trust_live_dirs()
     runner.launch_gui()
     print("Opening cloophole… (the window watches for the limit; keep it open).")
+    # Say the health out loud here, so the one install command is the ONLY thing the
+    # user has to type. Silence was how B20-B24 stayed hidden for days.
+    try:
+        from . import doctor
+        cs = doctor.checks()
+        bad = [c for c in cs if c.ok is False]
+        if bad:
+            print()
+            print("heads up — the live reset time is not flowing yet:")
+            for c in bad:
+                print(f"  - {c.label}: {c.detail}")
+            for line in doctor.verdict(cs):
+                print("  " + line)
+            print("  (`cloophole doctor` re-runs this check any time)")
+    except Exception:
+        pass
     return 0
 
 

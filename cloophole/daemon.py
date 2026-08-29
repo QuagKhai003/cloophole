@@ -307,6 +307,49 @@ def _do_fire(st: state.State, cfg: dict, cwds: list[str]) -> None:
     state.save_runtime(st)
 
 
+_waiting_since: Optional[datetime] = None   # in-memory: an idle tick must NOT write
+                                           # state (it would fight the GUI's saves),
+                                           # so the wait is tracked per-process here.
+
+
+def _auto_fallback(st: state.State, cfg: dict, live: bool, now: datetime) -> bool:
+    """Switch the native poll on BY OURSELVES when Claude never runs our statusLine.
+
+    The user should not have to type a diagnostic command to find out the reset time is
+    missing. If a Claude session is live and no statusLine heartbeat has EVER appeared
+    after `auto_fallback_after_min`, stop waiting and start asking Claude directly
+    (probe.probe, from our own trusted folder). Returns True only when it actually
+    flipped -- a real transition, so the caller may save state.
+    """
+    global _waiting_since
+    if not cfg.get("auto_fallback_poll", True) or cfg.get("poll_enabled"):
+        return False
+    if not live:
+        _waiting_since = None
+        return False
+    try:
+        from . import statusline
+        if statusline.read_seen():
+            _waiting_since = None      # Claude IS running it; nothing to fall back to
+            return False
+    except Exception:
+        return False
+    if _waiting_since is None:
+        _waiting_since = now
+        return False
+    wait = timedelta(minutes=cfg.get("auto_fallback_after_min", 30))
+    if now - _waiting_since < wait:
+        return False
+    from . import config as _cfg
+    _cfg.set_("poll_enabled", True)
+    st.auto_fallback_at = now.isoformat()
+    _waiting_since = None
+    log("Claude never ran our statusLine -> switching the native quota poll ON "
+        f"by ourselves (every {cfg.get('poll_interval_min', 30)} min). "
+        "`cloophole poll off` to stop.")
+    return True
+
+
 def tick(cfg: dict) -> state.State:
     """One iteration of the loop. Returns the (possibly updated) state.
 
@@ -318,6 +361,11 @@ def tick(cfg: dict) -> state.State:
     st = state.load()
     live, cwds = session_keys(cfg)   # keys = Windows folders + WSL tmux panes
     now = datetime.now(timezone.utc)
+
+    # Self-heal: if Claude never runs our statusLine, start asking it ourselves rather
+    # than leaving the user to discover the gap with a diagnostic command.
+    if _auto_fallback(st, cfg, live, now):
+        state.save_runtime(st)
 
     # Zero-quota auto-detect: Claude's StopFailure/rate_limit hook dropped a signal.
     sig = claude_hook.read_signal()
