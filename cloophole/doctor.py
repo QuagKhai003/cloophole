@@ -17,7 +17,9 @@
           Reads only CONFIG we are already part of: the settings.json we write, and
           the admin policy file/registry key that can override it.
 @affects  CLI `doctor` (__main__.cmd_doctor). Reads statusline.read_status() +
-          statusline.statusline_installed()/foreign_statusline() and claude_hook.
+          statusline.statusline_installed()/foreign_statusline(), claude_hook, and
+          daemon.detect_sessions -- the trust question is about the folders CLAUDE is
+          running in, never about doctor's own cwd (B23).
 """
 
 from __future__ import annotations
@@ -127,29 +129,51 @@ def checks() -> list[Check]:
                      "StopFailure/rate_limit",
                      "" if claude_hook.hook_installed() else "cloophole hook on"))
 
-    # 4b. Is the folder we are in trusted? Untrusted = Claude skips us entirely.
-    import os
-    here = os.getcwd()
+    # 4b. Are the folders CLAUDE is actually running in trusted? Checking our own
+    # cwd was wrong: doctor is typically run from whatever directory the terminal
+    # happens to sit in, which is not where any session lives.
     trust = None
     try:
         from . import trust
-        tr = trust.trusted(here)
     except Exception:
-        tr = None
-    if trust is not None and getattr(trust, "is_home", None) and trust.is_home(here):
-        # Decided BEFORE the store lookup: Claude ignores a home entry even if one
-        # exists, so what the store says about home is irrelevant.
-        out.append(Check(False, "folder trusted",
-                         f"NO - {trust.path_key(here)} is your HOME folder",
-                         "run Claude from a project folder instead (see VERDICT)"))
-    elif tr is None:
-        out.append(Check(None, "folder trusted", f"unknown ({here})"))
-    elif tr:
-        out.append(Check(True, "folder trusted", trust.path_key(here)))
+        trust = None
+    live_dirs = []
+    try:
+        from . import config as _config, daemon as _daemon
+        _, cwds = _daemon.detect_sessions(_config.load())
+        live_dirs = [c for c in cwds if c]
+    except Exception:
+        live_dirs = []
+
+    if trust is None:
+        out.append(Check(None, "session folders", "unknown"))
+    elif not live_dirs:
+        out.append(Check(None, "session folders",
+                         "no live Claude session detected - open one and re-run"))
     else:
-        out.append(Check(False, "folder trusted",
-                         f"NO - {trust.path_key(here)}; Claude skips our statusLine here",
-                         "cloophole trust      (then restart Claude here)"))
+        bad, home, ok = [], [], []
+        for d in live_dirs:
+            if trust.is_home(d):
+                home.append(d)
+            elif trust.trusted(d):
+                ok.append(d)
+            else:
+                bad.append(d)
+        if home:
+            out.append(Check(False, "session folders",
+                             "HOME folder: " + ", ".join(trust.path_key(d) for d in home)
+                             + " - Claude never saves trust there",
+                             "run Claude from a project folder instead"))
+        if bad:
+            out.append(Check(False, "session folders",
+                             "untrusted: " + ", ".join(trust.path_key(d) for d in bad),
+                             "cloophole trust      (then restart Claude there)"))
+        if ok and not bad and not home:
+            out.append(Check(True, "session folders",
+                             "trusted: " + ", ".join(trust.path_key(d) for d in ok)))
+        elif ok:
+            out.append(Check(True, "  also trusted",
+                             ", ".join(trust.path_key(d) for d in ok)))
 
     # 4c. Fallback path: with no trusted project folder, quota questions go through
     # the folder we own -- useless unless that one is trusted.
@@ -202,22 +226,28 @@ def verdict(cs: list[Check]) -> list[str]:
         return ["Admin policy overrides the statusLine on this machine:",
                 f"  {pol.detail}",
                 "cloophole cannot win that fight - the policy file/key decides."]
-    tr = by.get("folder trusted")
+    tr = by.get("session folders")
     if tr and tr.ok is False:
         if "HOME folder" in tr.detail:
             return [
-                "You are running Claude in your HOME folder, and Claude NEVER saves",
-                "trust for a home folder -- for security, by its own design. So it will",
-                "not run our statusLine there and no `trust` command can change that.",
-                "Fix: run Claude from a project folder instead, e.g.",
-                "     cd C:/Users/you/Code/my-project    then start claude there.",
-                "Accept its trust prompt once; the reset time starts flowing.",
+                "Claude is running in a HOME folder, and Claude NEVER saves trust for",
+                "one -- for security, by its own design. No `trust` command can change",
+                "that. Fix: run Claude from a project folder instead, then accept its",
+                "trust prompt once.",
             ]
-        return ["This folder is not trusted, so Claude refuses to run our statusLine.",
-                f"  {tr.detail}",
-                "Fix:  cloophole trust      then restart Claude Code in this folder."]
+        return ["Claude is running in a folder it does not trust, so it refuses to run",
+                f"our statusLine there.  {tr.detail}",
+                "Fix:  cloophole trust      then restart Claude Code in that folder."]
     if reg and reg.ok is False:
         return [f"Register it first:  {reg.fix}", "Then restart Claude Code."]
+    if ran and ran.ok is False and tr and tr.ok is True:
+        return [
+            "Every folder Claude is open in IS trusted, yet the status line has never",
+            "run. That leaves one cause: those sessions started BEFORE the status line",
+            "was registered, and Claude only reads its settings at startup.",
+            "Fix: quit one of those Claude sessions, start a fresh one in the same",
+            "folder, and send it any message. Then run doctor again.",
+        ]
     if ran and ran.ok is False:
         return [
             "The command IS registered but Claude has never executed it. Claude Code",
