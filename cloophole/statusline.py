@@ -7,7 +7,8 @@ zero quota, BEFORE any limit is hit (ADR-0014).
           status.json (the window reads it for a live countdown + % long before a limit)
           and prints a small status line. Public statusLine API — Claude hands us the
           data, we read no transcript/internal files (Golden Rule, like the hook).
-@done     parse + update_status (MERGE across terminals: keep the freshest account usage
+@done     next_reset (PURE: the boundary to count down to, rolled onto the live window);
+          parse + update_status (MERGE across terminals: keep the freshest account usage
           so an idle/older terminal can't pull the numbers backward) / read / render
           (UNBRANDED — shows in every project's status bar);
           install/uninstall for BOTH the Windows ~/.claude AND the default WSL distro's
@@ -28,7 +29,7 @@ zero quota, BEFORE any limit is hit (ADR-0014).
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from .paths import home
@@ -134,6 +135,32 @@ def read_status() -> Optional[dict]:
         return json.loads(p.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError):
         return None
+
+
+def next_reset(info: Optional[dict], now: datetime,
+               hours: float = 5) -> Optional[datetime]:
+    """The reset to count down to, from a status.json sample. None when Claude has
+    told us nothing.
+
+    A sample can be older than the window it describes (nobody used Claude for a
+    while), so a boundary that has already passed is rolled forward whole periods --
+    keeping Claude's own phase (e.g. :10 past) rather than inventing now + 5h. PURE.
+    """
+    if not info:
+        return None
+    try:
+        dt = datetime.fromisoformat(info["window_reset_at"])             if info.get("window_reset_at") else None
+    except (ValueError, TypeError):
+        return None
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    if dt > now:
+        return dt
+    period = timedelta(hours=hours)
+    k = int((now - dt).total_seconds() // period.total_seconds()) + 1
+    return dt + k * period
 
 
 def cwd_of(blob: Optional[str]) -> Optional[str]:
