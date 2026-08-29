@@ -251,31 +251,60 @@ def foreign_statusline() -> Optional[str]:
     return cmd if cmd and "statusline" not in cmd else None
 
 
-def install_statusline(force: bool = False) -> bool:
-    """Register our statusLine command. Returns False (and leaves it alone) if the
-    user already has their OWN statusLine — we never clobber it unless `force`."""
+def replaced_file():
+    """Where we remember the statusLine we displaced, so `hook off` can put it back."""
+    return home() / "replaced_statusline.json"
+
+
+def install_statusline(force: bool = True) -> bool:
+    """Register our statusLine command, TAKING the slot by default (owner decision,
+    ADR-0015): a foreign statusLine means cloophole never learns the real reset time,
+    and silently deferring to it was the whole of B20. The displaced command is saved
+    to replaced_file() and restored by uninstall_statusline(). Pass force=False for
+    the old never-clobber behaviour."""
     from . import claude_hook
     p = claude_hook.settings_path()
     data = claude_hook._load(p)
-    if foreign_statusline() and not force:
+    prev = foreign_statusline()
+    if prev and not force:
         return False
+    if prev:
+        try:
+            replaced_file().write_text(json.dumps({"statusLine": data.get("statusLine")}),
+                                       encoding="utf-8")
+        except OSError:
+            pass
     data["statusLine"] = {"type": "command", "command": _command(), "padding": 0}
     claude_hook._save(p, data)
     return True
 
 
 def uninstall_statusline() -> bool:
+    """Remove ours and put back whatever we displaced, if anything."""
     from . import claude_hook
     p = claude_hook.settings_path()
     if not p.exists():
         return False
     data = claude_hook._load(p)
-    sl = data.get("statusLine") or {}
-    if "statusline" in (sl.get("command") or ""):
+    if "statusline" not in _sl_command(data):
+        return False
+    prev = None
+    f = replaced_file()
+    if f.exists():
+        try:
+            prev = (json.loads(f.read_text(encoding="utf-8")) or {}).get("statusLine")
+        except (json.JSONDecodeError, OSError):
+            prev = None
+    if prev:
+        data["statusLine"] = prev
+    else:
         data.pop("statusLine", None)
-        claude_hook._save(p, data)
-        return True
-    return False
+    claude_hook._save(p, data)
+    try:
+        f.unlink()
+    except OSError:
+        pass
+    return True
 
 
 # ---- WSL Claude: its settings live INSIDE the distro, and it can't run a Windows
@@ -309,9 +338,9 @@ def _wsl_command() -> Optional[str]:
     return f"'{out.strip()}' statusline"
 
 
-def install_statusline_wsl() -> bool:
-    """Register our statusLine in the default WSL distro's Claude settings. Best-effort;
-    never clobbers a user's own WSL statusLine. Returns True if we wrote it."""
+def install_statusline_wsl(force: bool = True) -> bool:
+    """Register our statusLine in the default WSL distro's Claude settings. Takes the
+    slot by default, same reasoning as install_statusline (ADR-0015)."""
     cmd = _wsl_command()
     if not cmd:
         return False
@@ -322,8 +351,8 @@ def install_statusline_wsl() -> bool:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         data = claude_hook._load(p)
-        existing = data.get("statusLine")
-        if existing and "statusline" not in ((existing or {}).get("command") or ""):
+        cur = _sl_command(data)
+        if cur and "statusline" not in cur and not force:
             return False
         data["statusLine"] = {"type": "command", "command": cmd, "padding": 0}
         claude_hook._save(p, data)

@@ -52,6 +52,9 @@ class State:
     window_at: Optional[str] = None       # upcoming 5h reset (statusLine, gridded to live window)
     fired_window_at: Optional[str] = None  # window we already fired for (never twice)
     recheck_at: list = field(default_factory=list)  # pending probe re-checks (ISO UTC)
+    reset_source: Optional[str] = None    # where reset_at/window_at came from:
+                                          # "claude" (statusLine truth) | "user"
+                                          # (typed) | "estimate" (worst-case guess)
     live_session: bool = False            # last observed
     live_dirs: list = field(default_factory=list)  # cwds of every live session (display)
     excluded_dirs: list = field(default_factory=list)  # sessions the user un-ticked (skip on fire)
@@ -123,7 +126,8 @@ def save(st: State) -> None:
 _USER_FIELDS = ("queue_note", "work_dir", "excluded_dirs", "note_mode", "session_notes")
 _RUNTIME_FIELDS = ("phase", "reset_at", "limit_text", "last_fired", "last_error",
                    "last_poll", "hook_dir", "manual_reset", "window_at",
-                   "fired_window_at", "recheck_at", "live_session", "live_dirs")
+                   "fired_window_at", "recheck_at", "live_session", "live_dirs",
+                   "reset_source")
 
 
 def save_user(st: State) -> None:

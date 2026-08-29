@@ -127,6 +127,23 @@ def checks() -> list[Check]:
                      "StopFailure/rate_limit",
                      "" if claude_hook.hook_installed() else "cloophole hook on"))
 
+    # 4b. Is the folder we are in trusted? Untrusted = Claude skips us entirely.
+    import os
+    here = os.getcwd()
+    try:
+        from . import trust
+        tr = trust.trusted(here)
+    except Exception:
+        tr = None
+    if tr is None:
+        out.append(Check(None, "folder trusted", f"unknown ({here})"))
+    elif tr:
+        out.append(Check(True, "folder trusted", trust.path_key(here)))
+    else:
+        out.append(Check(False, "folder trusted",
+                         f"NO - {trust.path_key(here)}; Claude skips our statusLine here",
+                         "cloophole trust      (then restart Claude here)"))
+
     # 5. The proof: has Claude ever actually RUN the command?
     info = statusline.read_status()
     age = _age_min((info or {}).get("ts"))
@@ -162,6 +179,11 @@ def verdict(cs: list[Check]) -> list[str]:
         return ["Admin policy overrides the statusLine on this machine:",
                 f"  {pol.detail}",
                 "cloophole cannot win that fight - the policy file/key decides."]
+    tr = by.get("folder trusted")
+    if tr and tr.ok is False:
+        return ["This folder is not trusted, so Claude refuses to run our statusLine.",
+                f"  {tr.detail}",
+                "Fix:  cloophole trust      then restart Claude Code in this folder."]
     if reg and reg.ok is False:
         return [f"Register it first:  {reg.fix}", "Then restart Claude Code."]
     if ran and ran.ok is False:
