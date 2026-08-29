@@ -7,7 +7,9 @@
           projects[<dir>].hasTrustDialogAccepted in <~/.claude.json>". We take that
           second option for the folders the user already runs Claude in.
 @done     path_key / trust_dir (idempotent, atomic, backs the file up once before the
-          first change) / trusted (so we never write when we don't have to).
+          first change) / trusted (so we never write when we don't have to) /
+          ensure_quota_trusted (our own empty folder, so a machine with NO trusted
+          project can still be asked about quota).
 @limits   WINDOWS/POSIX path-literal match: Claude keys projects by the exact absolute
           path string it was launched with, so we write the same form we were given.
           Racy by nature -- Claude rewrites ~/.claude.json on its own events; we
@@ -118,6 +120,14 @@ def trust_dir(d: str) -> bool:
         except OSError:
             pass
         return False
+
+
+def ensure_quota_trusted() -> bool:
+    """Trust the folder cloophole owns, so it can ask Claude about quota even when the
+    user's own project folders are all untrusted. Safe by construction: the folder is
+    empty and ours, so trusting it lets Claude run nothing it could not run anyway."""
+    from .paths import quota_dir
+    return trust_dir(str(quota_dir()))
 
 
 def trust_dirs(dirs) -> list[str]:
