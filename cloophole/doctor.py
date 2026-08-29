@@ -283,6 +283,13 @@ def verdict(cs: list[Check]) -> list[str]:
             f"  {quota.detail.split('keys were: ')[-1]}",
             "Meanwhile cloophole still resumes on time if you set the reset yourself:",
             "  the window's 'fetch reset time' control, or  cloophole arm \"10pm\".",
+            "",
+            "Independent of all this, cloophole can get the reset WITHOUT Claude ever",
+            "running our command -- it asks Claude itself, from a folder we own:",
+            "    cloophole poll on        (checks every 30 min)",
+            "It costs a little quota per check while you are NOT limited, which is why",
+            "it is off by default; a check made while you ARE limited is refused before",
+            "any tokens are used, so the one that matters is effectively free.",
         ]
     if ran and ran.ok is False and tr and tr.ok is True:
         return [
@@ -291,6 +298,13 @@ def verdict(cs: list[Check]) -> list[str]:
             "was registered, and Claude only reads its settings at startup.",
             "Fix: quit one of those Claude sessions, start a fresh one in the same",
             "folder, and send it any message. Then run doctor again.",
+            "",
+            "Independent of all this, cloophole can get the reset WITHOUT Claude ever",
+            "running our command -- it asks Claude itself, from a folder we own:",
+            "    cloophole poll on        (checks every 30 min)",
+            "It costs a little quota per check while you are NOT limited, which is why",
+            "it is off by default; a check made while you ARE limited is refused before",
+            "any tokens are used, so the one that matters is effectively free.",
         ]
     if ran and ran.ok is False:
         return [
