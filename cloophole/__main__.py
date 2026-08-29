@@ -139,6 +139,11 @@ def cmd_trust(args: list[str]) -> int:
             return 1
     trust.ensure_quota_trusted()
     for d in dirs:
+        if trust.is_home(d):
+            print(f"cannot trust     {trust.path_key(d)} - it is your HOME folder;")
+            print("                 Claude never saves home-folder trust. Run Claude "
+                  "from a project folder instead.")
+            continue
         state_ = trust.trusted(d)
         if state_ is None:
             print(f"cannot read Claude's config (~/.claude.json) - skipped {d}")

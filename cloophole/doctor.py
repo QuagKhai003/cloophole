@@ -130,12 +130,19 @@ def checks() -> list[Check]:
     # 4b. Is the folder we are in trusted? Untrusted = Claude skips us entirely.
     import os
     here = os.getcwd()
+    trust = None
     try:
         from . import trust
         tr = trust.trusted(here)
     except Exception:
         tr = None
-    if tr is None:
+    if trust is not None and getattr(trust, "is_home", None) and trust.is_home(here):
+        # Decided BEFORE the store lookup: Claude ignores a home entry even if one
+        # exists, so what the store says about home is irrelevant.
+        out.append(Check(False, "folder trusted",
+                         f"NO - {trust.path_key(here)} is your HOME folder",
+                         "run Claude from a project folder instead (see VERDICT)"))
+    elif tr is None:
         out.append(Check(None, "folder trusted", f"unknown ({here})"))
     elif tr:
         out.append(Check(True, "folder trusted", trust.path_key(here)))
@@ -197,6 +204,15 @@ def verdict(cs: list[Check]) -> list[str]:
                 "cloophole cannot win that fight - the policy file/key decides."]
     tr = by.get("folder trusted")
     if tr and tr.ok is False:
+        if "HOME folder" in tr.detail:
+            return [
+                "You are running Claude in your HOME folder, and Claude NEVER saves",
+                "trust for a home folder -- for security, by its own design. So it will",
+                "not run our statusLine there and no `trust` command can change that.",
+                "Fix: run Claude from a project folder instead, e.g.",
+                "     cd C:/Users/you/Code/my-project    then start claude there.",
+                "Accept its trust prompt once; the reset time starts flowing.",
+            ]
         return ["This folder is not trusted, so Claude refuses to run our statusLine.",
                 f"  {tr.detail}",
                 "Fix:  cloophole trust      then restart Claude Code in this folder."]
