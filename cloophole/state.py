@@ -52,6 +52,7 @@ class State:
     window_at: Optional[str] = None       # upcoming 5h reset (statusLine, gridded to live window)
     fired_window_at: Optional[str] = None  # window we already fired for (never twice)
     recheck_at: list = field(default_factory=list)  # pending probe re-checks (ISO UTC)
+    auto_fallback_at: Optional[str] = None  # when we turned the native poll on ourselves
     reset_source: Optional[str] = None    # where reset_at/window_at came from:
                                           # "claude" (statusLine truth) | "user"
                                           # (typed) | "estimate" (worst-case guess)
@@ -127,7 +128,7 @@ _USER_FIELDS = ("queue_note", "work_dir", "excluded_dirs", "note_mode", "session
 _RUNTIME_FIELDS = ("phase", "reset_at", "limit_text", "last_fired", "last_error",
                    "last_poll", "hook_dir", "manual_reset", "window_at",
                    "fired_window_at", "recheck_at", "live_session", "live_dirs",
-                   "reset_source")
+                   "reset_source", "auto_fallback_at")
 
 
 def save_user(st: State) -> None:
