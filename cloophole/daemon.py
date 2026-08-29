@@ -363,10 +363,12 @@ def _auto_fallback(st: state.State, cfg: dict, live: bool, now: datetime) -> boo
     from . import config as _cfg
     _cfg.set_("poll_enabled", True)
     st.auto_fallback_at = now.isoformat()
+    st.poll_checks = 0                       # a fresh, bounded budget
     _waiting_since = None
     log("Claude never ran our statusLine -> switching the native quota poll ON "
-        f"by ourselves (every {cfg.get('poll_interval_min', 30)} min). "
-        "`cloophole poll off` to stop.")
+        f"by ourselves (every {cfg.get('poll_interval_min', 30)} min, "
+        f"at most {cfg.get('poll_max_checks', 6)} checks). "
+        "`cloophole poll off` to stop sooner.")
     return True
 
 
@@ -486,8 +488,22 @@ def tick(cfg: dict) -> state.State:
             dt = parse_reset(text or "")
             st.reset_at = dt.isoformat() if dt else st.reset_at
             st.limit_text = text
+            st.reset_source = "claude"
             st.phase = state.WAITING
+            st.poll_checks = 0          # that check was free and it worked
             log(f"idle probe: limited -> WAITING, reset {st.reset_at}")
+        else:
+            # HARD CAP (owner rule): nothing here may check forever. Each check that
+            # finds no limit counts, and the loop switches ITSELF off at the cap.
+            st.poll_checks = (st.poll_checks or 0) + 1
+            cap = max(1, int(cfg.get("poll_max_checks", 6)))
+            if st.poll_checks >= cap:
+                from . import config as _cfg
+                _cfg.set_("poll_enabled", False)
+                st.poll_checks = 0
+                st.auto_fallback_at = None
+                log(f"idle probe: {cap} checks found no limit -> poll OFF (never runs "
+                    "forever). Set the reset yourself, or `cloophole poll on` to retry.")
         state.save_runtime(st)
         return st
 
@@ -558,6 +574,19 @@ def tick(cfg: dict) -> state.State:
         # 3) Still waiting (reset in the future): the SEPARATE 1h refetch loop keeps
         #    the reset time fresh / catches an early reset. Not for a manual time.
         if not st.manual_reset and _due_to_refetch(st, cfg, now):
+            # Bounded like every other checking loop (owner rule). Here EVERY check
+            # counts, whatever it finds: "still limited" is the expected answer while
+            # WAITING, so crediting it back would make this run forever.
+            cap = max(1, int(cfg.get("poll_max_checks", 6)))
+            st.poll_checks = (st.poll_checks or 0) + 1
+            if st.poll_checks > cap:
+                from . import config as _cfg
+                _cfg.set_("auto_refetch", False)
+                st.poll_checks = 0
+                log(f"refetch: {cap} checks used -> refetch OFF (never runs forever); "
+                    "the countdown still fires on the reset we already hold")
+                state.save_runtime(st)
+                return st
             st.last_poll = now.isoformat()
             limited, text = probe.probe(cfg)
             if not limited:

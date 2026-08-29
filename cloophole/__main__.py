@@ -331,11 +331,19 @@ def cmd_fire_now(_args: list[str]) -> int:
 def cmd_poll(args: list[str]) -> int:
     if not args or args[0] not in ("on", "off"):
         print(f"idle poll is {'on' if config.get('poll_enabled') else 'off'} "
-              f"(every {config.get('poll_interval_min')} min)")
+              f"(every {config.get('poll_interval_min')} min, capped at "
+              f"{config.get('poll_max_checks')} checks - it never runs forever)")
         print("usage: cloophole poll on|off")
         return 0
     config.set_("poll_enabled", args[0] == "on")
-    print(f"idle poll {args[0]} (every {config.get('poll_interval_min')} min)")
+    st = state.load()
+    st.poll_checks = 0                       # restart the bounded budget either way
+    state.save_runtime(st)
+    if args[0] == "on":
+        print(f"idle poll on (every {config.get('poll_interval_min')} min, "
+              f"at most {config.get('poll_max_checks')} checks, then it stops itself)")
+    else:
+        print("idle poll off")
     return 0
 
 
