@@ -171,7 +171,16 @@ def _track_window(st: state.State, now: datetime, cfg: dict) -> bool:
     Returns True if we changed the target (a write is needed)."""
     period = timedelta(hours=cfg.get("limit_window_hours", 5))
     grace = timedelta(minutes=_STALE_GRACE_MIN)
-    anchor = _window_anchor(st)
+    # Does Claude's statusLine have a real reset RIGHT NOW? Only real data may take over
+    # a manual cadence and be labelled "claude" (owner: a manual countdown stops only on
+    # real data or a new manual set).
+    real = None
+    try:
+        from . import statusline
+        real = _iso((statusline.read_status() or {}).get("window_reset_at"))
+    except Exception:
+        real = None
+    anchor = real or _iso(st.window_at)
     if anchor is None:
         # no 5h info at all: fall back to the weekly reset if we're weekly-blocked
         try:
@@ -187,10 +196,13 @@ def _track_window(st: state.State, now: datetime, cfg: dict) -> bool:
     target = _grid_next(anchor, now, period, grace)
     if st.fired_window_at and target == _iso(st.fired_window_at):
         target = target + period   # already fired this boundary -> aim at the next
-    if st.window_at == target.isoformat() and st.reset_source == "claude":
+    # Real statusLine data -> "claude" (overrides a manual cadence). No real data ->
+    # keep the existing label, so a manual "user" window is never relabelled to claude.
+    new_source = "claude" if real else (st.reset_source or None)
+    if st.window_at == target.isoformat() and st.reset_source == new_source:
         return False
     st.window_at = target.isoformat()
-    st.reset_source = "claude"
+    st.reset_source = new_source
     return True
 
 
