@@ -50,12 +50,17 @@ def seen_file():
     return home() / "statusline_seen.json"
 
 
-def record_seen(blob: Optional[str], ms: Optional[int] = None) -> None:
+def record_seen(blob: Optional[str], ms: Optional[int] = None,
+                tty=None) -> None:
     """Note that Claude invoked us, what shape the payload had, and how long we took.
     Records only the TOP-LEVEL KEY NAMES of the payload -- never any values -- so a
-    missing rate_limits is diagnosable without copying anything out of the session."""
+    missing rate_limits is diagnosable without copying anything out of the session.
+    `tty` records what fd 0 looked like (True console / False pipe / None unknown), so
+    an empty read (had_blob false) can be told apart: tty True = interactive / Claude
+    gave us a console not a pipe; tty False = a pipe that carried nothing (B26)."""
     rec = {"ts": datetime.now(timezone.utc).isoformat(),
-           "had_blob": bool(blob), "keys": [], "had_rate_limits": False}
+           "had_blob": bool(blob), "blob_len": len(blob or ""),
+           "tty": tty, "keys": [], "had_rate_limits": False}
     if ms is not None:
         rec["ms"] = ms
     try:
