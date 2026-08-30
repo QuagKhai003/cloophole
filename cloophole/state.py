@@ -55,7 +55,6 @@ class State:
     poll_checks: int = 0                  # consecutive polls that found no limit;
                                           # capped by config poll_max_checks so no
                                           # checking loop can ever run forever
-    auto_fallback_at: Optional[str] = None  # when we turned the native poll on ourselves
     reset_source: Optional[str] = None    # where reset_at/window_at came from:
                                           # "claude" (statusLine truth) | "user"
                                           # (typed) | "estimate" (worst-case guess)
@@ -131,7 +130,7 @@ _USER_FIELDS = ("queue_note", "work_dir", "excluded_dirs", "note_mode", "session
 _RUNTIME_FIELDS = ("phase", "reset_at", "limit_text", "last_fired", "last_error",
                    "last_poll", "hook_dir", "manual_reset", "window_at",
                    "fired_window_at", "recheck_at", "live_session", "live_dirs",
-                   "reset_source", "auto_fallback_at", "poll_checks")
+                   "reset_source", "poll_checks")
 
 
 def save_user(st: State) -> None:
