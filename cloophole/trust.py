@@ -9,7 +9,8 @@
 @done     path_key / trust_dir (idempotent, atomic, backs the file up once before the
           first change) / trusted (so we never write when we don't have to) /
           ensure_quota_trusted (our own empty folder, so a machine with NO trusted
-          project can still be asked about quota).
+          project can still be asked about quota) / ours_file (manifest of the flips WE
+          made, so the uninstaller removes exactly those and leaves the user's own).
 @limits   HOME IS UNFIXABLE: Claude never persists trust for the home directory, so
           trust_dir() refuses it rather than writing a flag Claude ignores. The user
           must run Claude from a project folder.
@@ -40,6 +41,29 @@ def store_path() -> Path:
     """Claude's global config file (override for tests)."""
     override = os.environ.get("CLOOPHOLE_CLAUDE_JSON")
     return Path(override) if override else Path.home() / ".claude.json"
+
+
+def ours_file() -> Path:
+    """Folders cloophole FLIPPED from untrusted to trusted. The uninstaller reads this
+    to undo exactly those and nothing else -- a folder the user already trusted is never
+    recorded (trust_dir skips it), so their own trust is never removed. Lives in home(),
+    so a normal uninstall deletes it too."""
+    return home() / "trusted_by_us.json"
+
+
+def _record_ours(key: str) -> None:
+    import json as _json
+    try:
+        f = ours_file()
+        cur = []
+        if f.exists():
+            cur = _json.loads(f.read_text(encoding="utf-8")) or []
+        if key not in cur:
+            cur.append(key)
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(_json.dumps(cur), encoding="utf-8")
+    except (OSError, _json.JSONDecodeError, ValueError, TypeError):
+        pass
 
 
 def path_key(d: str) -> str:
@@ -130,6 +154,7 @@ def trust_dir(d: str) -> bool:
     try:
         tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
         os.replace(tmp, p)                # atomic swap; a racing Claude write may still
+        _record_ours(key)                 # remember WE flipped it, for a clean uninstall
         return True                       # land after ours -- see @limits
     except OSError:
         try:
