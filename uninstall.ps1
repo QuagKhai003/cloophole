@@ -101,21 +101,41 @@ try {
     }
 } catch {}
 
-# 1d) remove the trust flag cloophole wrote for its OWN quota folder in ~/.claude.json.
-# That folder is being deleted below, so the entry is a dead reference. User-project
-# trust is left untouched -- removing it would make Claude re-prompt for folders the
-# user actually works in.
+# 1d) undo EXACTLY the trust flags cloophole set in ~/.claude.json. It records every
+# folder it flipped from untrusted->trusted in trusted_by_us.json, so we remove those
+# and nothing else -- a folder the user trusted themselves was never recorded and is
+# never touched. The quota folder (ours) is always included, computed directly, so an
+# older install with no manifest is still cleaned. Read the manifest BEFORE step 5
+# deletes the data dir.
 try {
     $cj = Join-Path $env:USERPROFILE ".claude.json"
     if (Test-Path $cj) {
-        $qkey = ($DataDir.Replace('\','/')).TrimEnd('/') + "/quota"
+        $ours = @()
+        $ours += ($DataDir.Replace('','/')).TrimEnd('/') + "/quota"
+        $manifest = Join-Path $DataDir "trusted_by_us.json"
+        if (Test-Path $manifest) {
+            try { $ours += @(Get-Content $manifest -Raw | ConvertFrom-Json) } catch {}
+        }
         $doc = Get-Content $cj -Raw | ConvertFrom-Json
         if ($doc.projects) {
-            $hit = $doc.projects.PSObject.Properties.Name | Where-Object { $_.ToLower() -eq $qkey.ToLower() }
-            if ($hit) {
-                $doc.projects.PSObject.Properties.Remove($hit)
+            $removed = 0
+            foreach ($key in ($ours | Select-Object -Unique)) {
+                if (-not $key) { continue }
+                $hit = $doc.projects.PSObject.Properties.Name | Where-Object { $_.ToLower() -eq "$key".ToLower() }
+                foreach ($h in $hit) {
+                    $entry = $doc.projects.$h
+                    if ($entry.PSObject.Properties.Name -contains 'hasTrustDialogAccepted') {
+                        $entry.PSObject.Properties.Remove('hasTrustDialogAccepted')
+                    }
+                    if (@($entry.PSObject.Properties).Count -eq 0) {
+                        $doc.projects.PSObject.Properties.Remove($h)
+                    }
+                    $removed++
+                }
+            }
+            if ($removed -gt 0) {
                 [IO.File]::WriteAllText($cj, ($doc | ConvertTo-Json -Depth 40))
-                Write-Host "removed cloophole quota-folder trust entry" -ForegroundColor Green
+                Write-Host "reverted $removed cloophole trust flag(s) in ~/.claude.json" -ForegroundColor Green
             }
         }
     }
