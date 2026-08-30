@@ -1,9 +1,11 @@
 # cloophole uninstaller — run with:
 #   irm https://raw.githubusercontent.com/QuagKhai003/cloophole/main/uninstall.ps1 | iex
 #
-# Completely removes cloophole: the rate-limit hook, EVERY running process
-# (exe + python + vbs), any legacy autostart, the PATH entry, the exe, and all
-# app data (both the new %LOCALAPPDATA%\cloophole and the legacy ~/.cloophole).
+# Completely removes cloophole: the rate-limit hook AND status line (Windows + WSL,
+# restoring any statusLine we displaced), our own quota-folder trust entry in
+# ~/.claude.json, EVERY running process (exe + python + vbs), any legacy autostart,
+# the PATH entry, the exe, and all app data (new %LOCALAPPDATA%\cloophole + legacy
+# ~/.cloophole). User-project trust is left untouched.
 
 $ErrorActionPreference = "SilentlyContinue"
 
@@ -60,6 +62,62 @@ try {
                 }
             }
         } catch {}
+    }
+} catch {}
+
+# 1c) strip our entries from the WINDOWS Claude settings DIRECTLY, without depending
+# on the exe still running. Restores a statusLine we displaced (saved in
+# replaced_statusline.json) and removes the StopFailure rate-limit hook.
+try {
+    $cfg = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE ".claude" }
+    $sp  = Join-Path $cfg "settings.json"
+    if (Test-Path $sp) {
+        $j = Get-Content $sp -Raw | ConvertFrom-Json
+        $changed = $false
+        if ($j.statusLine -and ("$($j.statusLine.command)" -like '*statusline*')) {
+            # put back whatever cloophole displaced, else just drop ours
+            $prev = $null
+            $rep = Join-Path $DataDir "replaced_statusline.json"
+            if (Test-Path $rep) {
+                try { $prev = (Get-Content $rep -Raw | ConvertFrom-Json).statusLine } catch { $prev = $null }
+            }
+            if ($prev) { $j.statusLine = $prev } else { $j.PSObject.Properties.Remove('statusLine') }
+            $changed = $true
+        }
+        if ($j.hooks -and $j.hooks.StopFailure) {
+            $kept = @($j.hooks.StopFailure | Where-Object {
+                -not ($_.hooks | Where-Object { "$($_.command)" -like '*limit-signal*' })
+            })
+            if ($kept.Count -ne @($j.hooks.StopFailure).Count) {
+                if ($kept.Count) { $j.hooks.StopFailure = $kept }
+                else { $j.hooks.PSObject.Properties.Remove('StopFailure') }
+                $changed = $true
+            }
+        }
+        if ($changed) {
+            [IO.File]::WriteAllText($sp, ($j | ConvertTo-Json -Depth 30))
+            Write-Host "cleaned Windows Claude settings (statusLine/hook)" -ForegroundColor Green
+        }
+    }
+} catch {}
+
+# 1d) remove the trust flag cloophole wrote for its OWN quota folder in ~/.claude.json.
+# That folder is being deleted below, so the entry is a dead reference. User-project
+# trust is left untouched -- removing it would make Claude re-prompt for folders the
+# user actually works in.
+try {
+    $cj = Join-Path $env:USERPROFILE ".claude.json"
+    if (Test-Path $cj) {
+        $qkey = ($DataDir.Replace('\','/')).TrimEnd('/') + "/quota"
+        $doc = Get-Content $cj -Raw | ConvertFrom-Json
+        if ($doc.projects) {
+            $hit = $doc.projects.PSObject.Properties.Name | Where-Object { $_.ToLower() -eq $qkey.ToLower() }
+            if ($hit) {
+                $doc.projects.PSObject.Properties.Remove($hit)
+                [IO.File]::WriteAllText($cj, ($doc | ConvertTo-Json -Depth 40))
+                Write-Host "removed cloophole quota-folder trust entry" -ForegroundColor Green
+            }
+        }
     }
 } catch {}
 
