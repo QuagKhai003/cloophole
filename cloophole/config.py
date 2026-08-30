@@ -25,12 +25,6 @@ DEFAULTS: dict[str, Any] = {
                                     # limited. Opt in explicitly (`poll on`) or prefer
                                     # the zero-cost StopFailure hook. See docs/BUGS B9.
     "poll_interval_min": 30,        # gentle, but probing still costs quota
-    "auto_fallback_poll": True,     # if Claude never runs our statusLine, switch the
-                                    # native poll on BY OURSELVES rather than leave the
-                                    # user guessing the reset. Only fires after
-                                    # auto_fallback_after_min of a LIVE session with no
-                                    # heartbeat, and says so in the log + window.
-    "auto_fallback_after_min": 30,  # how long to wait for Claude before falling back
     "poll_max_checks": 6,           # HARD CAP. Nothing in cloophole may check forever
                                     # (owner rule). After this many checks in a row that
                                     # find no limit, the poll switches ITSELF off and
