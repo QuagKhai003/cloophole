@@ -267,6 +267,11 @@ def _do_fire(st: state.State, cfg: dict, cwds: list[str]) -> None:
         # window's window_at) so the OTHER path can't double-fire it, and aim window_at at
         # the next ~5h window so it keeps firing every reset even if the statusLine idles.
         fired_at = st.reset_at or st.window_at
+        # Was THIS reset the user's own (typed / GUI "fetch")? Captured before we clear
+        # the flag, because a manual reset must repeat its OWN clean cadence, never be
+        # re-derived from a stale statusLine anchor (that produced a random next
+        # countdown -- user-reported B27).
+        was_manual = bool(st.manual_reset) or st.reset_source == "user"
         now = datetime.now(timezone.utc)
         st.last_fired = now.isoformat()
         st.last_error = None
@@ -275,7 +280,27 @@ def _do_fire(st: state.State, cfg: dict, cwds: list[str]) -> None:
         st.hook_dir = None
         st.manual_reset = False
         st.recheck_at = []
-        if fired_at:
+        if fired_at and was_manual:
+            # A MANUAL reset repeats its OWN interval, cleanly: next = fired_at + period.
+            # No _window_anchor here -- anchoring on a stale window_at was what gridded
+            # into a random 1h/2h/5h next countdown (B27). Stays labelled "user" and
+            # keeps repeating on that cadence.
+            st.fired_window_at = fired_at
+            period = timedelta(hours=cfg.get("limit_window_hours", 5))
+            fa = _iso(fired_at)
+            if fa is None:
+                st.window_at = None
+                st.reset_source = None
+                log("fired (manual) -> next window UNKNOWN (unparseable reset)")
+            else:
+                nxt = fa + period
+                while nxt <= now:               # if we were away, roll to the next one
+                    nxt = nxt + period
+                st.window_at = nxt.isoformat()
+                st.reset_source = "user"
+                st.manual_reset = True
+                log(f"fired (manual) -> next window {st.window_at} (repeat +{period})")
+        elif fired_at:
             st.fired_window_at = fired_at
             # Aim the next window at Claude's real NEXT 5h reset, on its own grid:
             # anchor on the statusLine reset (its true phase, e.g. :10 past) and roll
