@@ -215,6 +215,18 @@ def checks() -> list[Check]:
             # live reset on file the chain is fine, so this is a note, not a fault.
             out.append(Check(None, "Claude sent quota data",
                              "not in the last payload, but we hold a live reset"))
+        elif not seen.get("had_blob"):
+            # We were called but read NOTHING from stdin. tty tells us which side:
+            tty = seen.get("tty")
+            if tty is True:
+                why = "Claude gave our command a console, not a piped payload"
+            elif tty is False:
+                why = "the pipe carried nothing (Claude sent an empty payload)"
+            else:
+                why = "empty stdin"
+            out.append(Check(False, "Claude sent quota data",
+                             f"EMPTY payload - {why} (blob_len=0)",
+                             "Claude is not handing us its status JSON; see VERDICT"))
         else:
             out.append(Check(False, "Claude sent quota data",
                              "NO rate_limits in the payload; keys were: "

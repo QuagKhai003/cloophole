@@ -658,19 +658,43 @@ def cmd_statusline(_args: list[str]) -> int:
     """Internal: Claude's statusLine pipes its JSON here every turn. Capture the real
     5h reset time + usage (zero quota), then print a one-line status. Kept lean — runs
     very often, so it imports nothing heavy."""
+    import os
     import time as _time
     _t0 = _time.time()
     from . import statusline
+    # Read Claude's piped JSON ROBUSTLY. On one user's machine (B26) had_blob was
+    # false: the old `sys.stdin.isatty()` guard skipped a real pipe (a frozen exe can
+    # present sys.stdin as None or a mis-typed handle). Read the raw fd 0 instead --
+    # it sees the pipe even when the sys.stdin object is None -- and only skip when fd 0
+    # is genuinely a console, so an interactive `cloophole statusline` still can't hang.
     blob = ""
+    tty = None
     try:
-        if sys.stdin is not None and not sys.stdin.isatty():
-            blob = sys.stdin.read()
+        try:
+            tty = os.isatty(0)
+        except Exception:
+            tty = None
+        if tty is not True:                          # raw fd: sees the pipe even when
+            try:                                     # sys.stdin is None (the B26 case)
+                data = os.read(0, 1 << 20)
+                if data:
+                    blob = data.decode("utf-8", "replace")
+            except Exception:
+                pass
+        # Independent fallback to the stdin OBJECT, gated on ITS own tty (not fd 0's):
+        # covers a redirected sys.stdin the raw fd read cannot see.
+        if not blob and sys.stdin is not None:
+            try:
+                if not sys.stdin.isatty():
+                    blob = sys.stdin.read()
+            except Exception:
+                pass
     except Exception:
         blob = ""
     # Proof of life FIRST, and unconditionally: if Claude sends no rate_limits we write
     # no status.json, and without this the silence looked identical to never running.
     try:
-        statusline.record_seen(blob, ms=int((_time.time() - _t0) * 1000))
+        statusline.record_seen(blob, ms=int((_time.time() - _t0) * 1000), tty=tty)
     except Exception:
         pass
     info = statusline.parse(blob)
