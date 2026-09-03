@@ -16,13 +16,17 @@
           once (probe_on_limit) for the real reset, else estimates the window.
           settings.json is the user's public config; we only touch our own entry.
 @affects  CLI `limit-signal`/`hook`; consumed by daemon.tick. Writes
-          ~/.cloophole/limit-signal.json and ~/.claude/settings.json.
+          ~/.cloophole/limit-signal.json and ~/.claude/settings.json. Owns
+          exec_command() -- the shell-agnostic command builder statusline._command
+          also uses, so BOTH the hook and the statusLine run under Git Bash OR
+          PowerShell (B28).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +37,37 @@ from .paths import home
 HOOK_EVENT = "StopFailure"
 HOOK_MATCHER = "rate_limit"
 _MARK = "limit-signal"  # how we recognise our own hook entry on uninstall
+
+# A path safe to drop UNQUOTED as the first token of a command (letters, digits and
+# the punctuation Windows install paths use). Anything else -- a space, a PowerShell
+# metachar -- forces the quoted wrapper below.
+_CLEAN_PATH = re.compile(r"^[A-Za-z0-9:/_.+-]+$")
+
+
+def exec_command(sub: str) -> str:
+    """Build the statusLine/hook command string Claude registers, so it actually RUNS
+    under EITHER shell Claude uses on Windows: Git Bash (sh) when it is installed, else
+    PowerShell (Claude Code's documented fallback).
+
+    The old form `"<exe>" <sub>` BEGAN WITH A QUOTE. PowerShell reads a leading quoted
+    token as a bare string literal and prints it -- it never executes the exe -- so a
+    machine without Git Bash silently ran nothing: no status line, no limit signal
+    (B28). A command that begins with a BAREWORD runs in both shells.
+      - a clean path (no space / metachar): a bare forward-slash path is a single
+        process in sh, PowerShell and cmd alike;
+      - otherwise wrap in `powershell -NoProfile -Command "& '<exe>' <sub>"` -- the
+        cross-shell form Claude's own docs prescribe; it begins with the bareword
+        `powershell`, so both shells execute it and PowerShell's call operator (&)
+        handles a path with spaces.
+    `<sub>` (statusline / limit-signal) stays verbatim, so doctor and uninstall still
+    recognise our entry by that marker substring."""
+    if not getattr(sys, "frozen", False):
+        return f"cloophole {sub}"          # dev install: on PATH, no path needed
+    exe = sys.executable
+    fwd = exe.replace("\\", "/")
+    if _CLEAN_PATH.match(fwd):
+        return f"{fwd} {sub}"
+    return f"powershell -NoProfile -Command \"& '{exe}' {sub}\""
 
 
 def signal_file() -> Path:
@@ -46,10 +81,8 @@ def settings_path() -> Path:
 
 
 def _cloophole_cmd() -> str:
-    """The command Claude runs on a rate limit."""
-    if getattr(sys, "frozen", False):
-        return f'"{sys.executable}" limit-signal'
-    return "cloophole limit-signal"
+    """The command Claude runs on a rate limit (shell-agnostic, B28)."""
+    return exec_command("limit-signal")
 
 
 def _load(p: Path) -> dict:
@@ -170,13 +203,42 @@ def uninstall_hook_wsl() -> bool:
 
 # --- daemon side: the signal file -------------------------------------------
 
+def _read_stdin() -> str:
+    """Read Claude's piped hook JSON robustly, the same way cmd_statusline does (B26):
+    a frozen exe can present sys.stdin as None or a mis-typed handle, so read the raw
+    fd 0 first (it sees the pipe regardless) and only skip when fd 0 is a real console,
+    so an interactive `cloophole limit-signal` still cannot hang. Falls back to the
+    sys.stdin object for a redirected stream the raw read cannot see."""
+    try:
+        try:
+            tty = os.isatty(0)
+        except Exception:
+            tty = None
+        if tty is not True:
+            try:
+                data = os.read(0, 1 << 20)
+                if data:
+                    return data.decode("utf-8", "replace")
+            except Exception:
+                pass
+        if sys.stdin is not None:
+            try:
+                if not sys.stdin.isatty():
+                    return sys.stdin.read()
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return ""
+
+
 def record_signal(stdin_text: Optional[str] = None) -> None:
     """Write the limit signal. NEVER raises — it runs inside the user's Claude,
     so any failure must stay silent rather than break their session."""
     try:
         raw = stdin_text
         if raw is None:
-            raw = "" if (sys.stdin is None or sys.stdin.isatty()) else sys.stdin.read()
+            raw = _read_stdin()
         cwd = None
         try:
             data = json.loads(raw) if raw and raw.strip() else {}

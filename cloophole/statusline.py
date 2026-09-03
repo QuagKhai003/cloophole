@@ -23,7 +23,8 @@ zero quota, BEFORE any limit is hit (ADR-0014).
           WSL command runs our exe per turn via interop (heavier) — `hook off` removes it.
 @affects  CLI `statusline` (fast path) writes status.json; gui reads it; daemon prefers
           its window_reset_at for an accurate limit reset. Shares settings_path() with
-          claude_hook. `__main__.cmd_hook`/`cmd_open` print statusline_installed() +
+          claude_hook; _command() delegates to claude_hook.exec_command so the
+          registered command runs under Git Bash OR PowerShell (B28). `__main__.cmd_hook`/`cmd_open` print statusline_installed() +
           foreign_statusline(); `hook on --force` maps to install_statusline(force=True);
           install.ps1 must NOT swallow `open`'s output (B20).
 """
@@ -298,10 +299,10 @@ def render(info: Optional[dict], folder: Optional[str] = None,
 # ---- settings.json registration (shares claude_hook.settings_path) ----------
 
 def _command() -> str:
-    import sys
-    if getattr(sys, "frozen", False):
-        return f'"{sys.executable}" statusline'
-    return "cloophole statusline"
+    # Shell-agnostic so PowerShell (Claude's shell when Git Bash is absent) actually
+    # runs it -- the old quoted-first form never executed there (B28).
+    from . import claude_hook
+    return claude_hook.exec_command("statusline")
 
 
 def _sl_command(data: dict) -> str:
