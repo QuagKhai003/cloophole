@@ -25,17 +25,25 @@ if (Test-Path $ExePath) {
 # 1b) strip our statusLine from EVERY WSL distro's Claude settings, DIRECTLY (no
 # dependence on the exe still existing). Edits ~/.claude/settings.json via the \\wsl$
 # path, keeping the user's other settings.
-try {
-    $distros = @()
+#
+# ONLY when WSL is genuinely installed WITH a distro. Many machines have no WSL at all,
+# and Windows still ships a `wsl.exe` stub that, with no distro, prints an error or
+# stalls -- so we check for a real distro first and skip cleanly otherwise (never call
+# wsl.exe blindly). cloophole only ever wrote WSL settings on a machine that HAD WSL.
+$wsl = Get-Command wsl.exe -ErrorAction SilentlyContinue
+$distros = @()
+if ($wsl) {
     try {
-        $distros = (wsl.exe -l -q 2>$null) | ForEach-Object { ($_ -replace "`0", "").Trim() } |
-            Where-Object { $_ }
+        $distros = @((& $wsl.Source -l -q 2>$null) |
+            ForEach-Object { ($_ -replace "`0", "").Trim() } | Where-Object { $_ })
     } catch {}
-    if (-not $distros) { $distros = @("") }   # "" = default distro
+}
+if (-not $distros) {
+    Write-Host "no WSL distro - skipped WSL cleanup" -ForegroundColor DarkGray
+} else {
     foreach ($d in $distros) {
         try {
-            if ($d) { $sp = wsl.exe -d $d sh -c 'wslpath -w "$HOME/.claude/settings.json" 2>/dev/null' }
-            else    { $sp = wsl.exe       sh -c 'wslpath -w "$HOME/.claude/settings.json" 2>/dev/null' }
+            $sp = & $wsl.Source -d $d sh -c 'wslpath -w "$HOME/.claude/settings.json" 2>/dev/null'
             $sp = ($sp | Out-String).Trim()
             if ($sp -and (Test-Path $sp)) {
                 $j = Get-Content $sp -Raw | ConvertFrom-Json
@@ -63,7 +71,7 @@ try {
             }
         } catch {}
     }
-} catch {}
+}
 
 # 1c) strip our entries from the WINDOWS Claude settings DIRECTLY, without depending
 # on the exe still running. Restores a statusLine we displaced (saved in
